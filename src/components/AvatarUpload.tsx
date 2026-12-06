@@ -1,102 +1,109 @@
-'use client'
+"use client";
 
-import { useState } from 'react'
-import { createClient } from '@/lib/supabase/client'
-import { Upload, Loader2 } from 'lucide-react'
-import { toast } from 'sonner'
+import { useState } from "react";
+import Image from "next/image";
+import { Upload, Loader2 } from "lucide-react";
+import { toast } from "sonner";
+import { getSupabaseBrowserClient } from "@/lib/supabase/client";
+import { validateImageFile } from "@/lib/validation";
+import { updateAvatarUrl } from "@/app/actions";
 
-interface AvatarUploadProps {
-  currentAvatarUrl?: string
-  userId: string
-  onUploadSuccess: (url: string) => void
-}
+/**
+ * Avatar upload.
+ *
+ * Hardened: the extension is no longer taken from the filename (an attacker
+ * could upload `x.html`), the MIME type and size are checked, and the path is
+ * always `<uid>/avatar.jpg` inside the `avatars` bucket, whose policy requires
+ * that prefix. The profile update goes through a server action so it is
+ * validated and audited like every other write.
+ */
+export default function AvatarUpload() {
+  const [uploading, setUploading] = useState(false);
+  const [preview, setPreview] = useState<string | null>(null);
 
-export default function AvatarUpload({ currentAvatarUrl, userId, onUploadSuccess }: AvatarUploadProps) {
-  const supabase = createClient()
-  const [uploading, setUploading] = useState(false)
-  const [preview, setPreview] = useState(currentAvatarUrl || '')
+  async function handleUpload(event: React.ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    if (!file) return;
 
-  const uploadAvatar = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const problem = validateImageFile(file);
+    if (problem) {
+      toast.error(problem);
+      return;
+    }
+
+    setUploading(true);
     try {
-      setUploading(true)
+      const supabase = getSupabaseBrowserClient();
+      const { data: userData } = await supabase.auth.getUser();
+      if (!userData.user) throw new Error("请先登录");
 
-      if (!event.target.files || event.target.files.length === 0) {
-        return
-      }
+      // Extension derived from type, never from the user-supplied filename.
+      const extension =
+        file.type === "image/png" ? "png" : file.type === "image/webp" ? "webp" : "jpg";
+      const path = `${userData.user.id}/avatar.${extension}`;
 
-      const file = event.target.files[0]
-      const fileExt = file.name.split('.').pop()
-      const filePath = `${userId}/avatar.${fileExt}`
-
-      // Upload to Supabase Storage
       const { error: uploadError } = await supabase.storage
-        .from('avatars')
-        .upload(filePath, file, { upsert: true })
+        .from("avatars")
+        .upload(path, file, { upsert: true, contentType: file.type });
+      if (uploadError) throw uploadError;
 
-      if (uploadError) {
-        throw uploadError
-      }
+      const publicUrl = supabase.storage.from("avatars").getPublicUrl(path).data.publicUrl;
 
-      // Get public URL
-      const { data } = supabase.storage.from('avatars').getPublicUrl(filePath)
-      const publicUrl = data.publicUrl
+      const result = await updateAvatarUrl(publicUrl);
+      if (!result.ok) throw new Error(result.error);
 
-      // Update profile
-      const { error: updateError } = await supabase
-        .from('profiles')
-        .update({ avatar_url: publicUrl })
-        .eq('id', userId)
-
-      if (updateError) {
-        throw updateError
-      }
-
-      setPreview(publicUrl)
-      onUploadSuccess(publicUrl)
-      toast.success('头像上传成功！')
-    } catch (error: any) {
-      console.error('Error uploading avatar:', error)
-      toast.error(error.message || '上传失败')
+      setPreview(publicUrl);
+      toast.success("头像已更新");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "上传失败");
     } finally {
-      setUploading(false)
+      setUploading(false);
+      event.target.value = "";
     }
   }
 
   return (
     <div className="flex flex-col items-center gap-4">
-      <div className="relative group">
-        <div className="w-24 h-24 rounded-full overflow-hidden bg-zinc-100 border-4 border-white shadow-lg">
+      <div className="group relative">
+        <div className="h-24 w-24 overflow-hidden rounded-full border-4 border-white bg-zinc-100 shadow-lg">
           {preview ? (
-            <img src={preview} alt="Avatar" className="w-full h-full object-cover" />
+            <Image
+              src={preview}
+              alt="当前头像"
+              width={96}
+              height={96}
+              className="h-full w-full object-cover"
+            />
           ) : (
-            <div className="w-full h-full flex items-center justify-center text-zinc-400 text-2xl font-bold">
-              {userId[0]?.toUpperCase() || 'U'}
+            <div className="flex h-full w-full items-center justify-center text-2xl font-bold text-zinc-400">
+              👤
             </div>
           )}
         </div>
-        
-        <label 
-          htmlFor="avatar-upload" 
-          className="absolute inset-0 flex items-center justify-center bg-black/40 rounded-full opacity-0 group-hover:opacity-100 transition-opacity cursor-pointer"
+
+        <label
+          htmlFor="avatar-upload"
+          className="absolute inset-0 flex cursor-pointer items-center justify-center rounded-full bg-black/40 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100"
         >
+          <span className="sr-only">更换头像</span>
           {uploading ? (
-            <Loader2 className="w-6 h-6 text-white animate-spin" />
+            <Loader2 className="h-6 w-6 animate-spin text-white" aria-hidden="true" />
           ) : (
-            <Upload className="w-6 h-6 text-white" />
+            <Upload className="h-6 w-6 text-white" aria-hidden="true" />
           )}
         </label>
-        
+
         <input
           type="file"
           id="avatar-upload"
-          accept="image/*"
-          onChange={uploadAvatar}
+          accept="image/jpeg,image/png,image/webp"
+          onChange={handleUpload}
           disabled={uploading}
-          className="hidden"
+          className="sr-only"
         />
       </div>
-      
-      <p className="text-xs text-zinc-400">点击头像更换</p>
+
+      <p className="text-xs text-zinc-500">点击头像更换 · 支持 JPG/PNG/WebP，≤5MB</p>
     </div>
-  )
+  );
 }

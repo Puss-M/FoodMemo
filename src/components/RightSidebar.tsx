@@ -1,188 +1,102 @@
-'use client'
+import Link from "next/link";
+import Image from "next/image";
+import { TrendingUp, Trophy, Megaphone } from "lucide-react";
 
-import { createClient } from '@/lib/supabase/client'
-import { useEffect, useState } from 'react'
-import Link from 'next/link'
+interface RightSidebarProps {
+  trending: { tag: string; uses: number }[];
+  topAuthors: { id: string; username: string; avatarUrl: string | null; postCount: number }[];
+}
 
-export default function RightSidebar() {
-  const supabase = createClient()
-  const [trendingTags, setTrendingTags] = useState<{label: string, count: number, color: string}[]>([])
-  const [topFoodies, setTopFoodies] = useState<{name: string, seed: string, desc: string, postCount: number}[]>([])
-  const [announcement, setAnnouncement] = useState<string>('加载中...')
+const TAG_COLORS = [
+  "bg-red-50 text-red-700",
+  "bg-orange-50 text-orange-700",
+  "bg-blue-50 text-blue-700",
+  "bg-purple-50 text-purple-700",
+  "bg-zinc-100 text-zinc-700",
+];
 
-  useEffect(() => {
-    fetchTrendingTags()
-    fetchTopFoodies()
-    generateAnnouncement()
-  }, [])
-
-  const fetchTrendingTags = async () => {
-    // Fetch all reviews and count tag frequencies
-    const { data: reviews } = await supabase
-      .from('reviews')
-      .select('tags')
-      .not('tags', 'is', null)
-
-    if (!reviews) return
-
-    // Count tag occurrences
-    const tagCounts: Record<string, number> = {}
-    reviews.forEach((review: any) => {
-      review.tags?.forEach((tag: string) => {
-        tagCounts[tag] = (tagCounts[tag] || 0) + 1
-      })
-    })
-
-    // Sort and take top 5
-    const sorted = Object.entries(tagCounts)
-      .sort((a, b) => b[1] - a[1])
-      .slice(0, 5)
-      .map(([tag, count], idx) => ({
-        label: tag,
-        count,
-        color: ['bg-red-50 text-red-600', 'bg-orange-50 text-orange-600', 'bg-blue-50 text-blue-600', 'bg-purple-50 text-purple-600', 'bg-zinc-100 text-zinc-600'][idx] || 'bg-zinc-100 text-zinc-600'
-      }))
-
-    setTrendingTags(sorted)
-  }
-
-  const fetchTopFoodies = async () => {
-    // Get top 3 users by post count
-    const { data: reviews } = await supabase
-      .from('reviews')
-      .select('user_id, profiles(username)')
-
-    if (!reviews) return
-
-    // Count posts per user
-    const userCounts: Record<string, {username: string, count: number}> = {}
-    reviews.forEach((review: any) => {
-      const username = review.profiles?.username || 'Unknown'
-      if (!userCounts[username]) {
-        userCounts[username] = { username, count: 0 }
-      }
-      userCounts[username].count++
-    })
-
-    // Sort and take top 3
-    const sorted = Object.values(userCounts)
-      .sort((a, b) => b.count - a.count)
-      .slice(0, 3)
-      .map(user => ({
-        name: user.username,
-        seed: user.username,
-        desc: `${user.count}道菜`,
-        postCount: user.count
-      }))
-
-    setTopFoodies(sorted)
-  }
-
-  const generateAnnouncement = async () => {
-    // Get most recent review with location or tags
-    const { data: recentReview } = await supabase
-      .from('reviews')
-      .select('location_name, tags, created_at')
-      .not('location_name', 'is', null)
-      .order('created_at', { ascending: false })
-      .limit(1)
-      .single()
-
-    if (recentReview?.location_name) {
-      const locationName = recentReview.location_name
-      const tag = recentReview.tags?.[0] || ''
-      const hasRecommendTag = tag.includes('推荐')
-      
-      if (hasRecommendTag) {
-        setAnnouncement(`最近有同学推荐了"${locationName}"，快去看看吧！`)
-      } else {
-        setAnnouncement(`刚刚有人打卡了"${locationName}"，来分享你的美食体验吧~`)
-      }
-    } else {
-      // Fallback based on trending tags
-      const { data: reviews } = await supabase
-        .from('reviews')
-        .select('tags')
-        .order('created_at', { ascending: false })
-        .limit(10)
-
-      if (reviews && reviews.length > 0) {
-        const allTags = reviews.flatMap((r: any) => r.tags || [])
-        const hasRecommend = allTags.some((t: string) => t.includes('推荐'))
-        if (hasRecommend) {
-          setAnnouncement('今日广场有新推荐！快来看看大家都在吃什么~')
-        } else {
-          setAnnouncement('欢迎分享你的美食体验，帮助更多同学避雷！')
-        }
-      } else {
-        setAnnouncement('快来发布第一条美食评价吧！')
-      }
-    }
-  }
-
+/**
+ * Discovery sidebar.
+ *
+ * These aggregates used to be computed in the browser: the component downloaded
+ * the `tags` array of *every* review and the author of every review, then
+ * counted in JavaScript — O(all rows) of traffic per page view. They are now
+ * single indexed GROUP BY queries executed on the server.
+ */
+export default function RightSidebar({ trending, topAuthors }: RightSidebarProps) {
   return (
-    <aside className="hidden lg:flex w-80 sticky top-4 h-fit flex-col gap-4">
-      {/* Discovery Zone */}
-      <h3 className="font-bold text-zinc-400 text-sm px-1">吃货风向标</h3>
-      
-      {/* Trending Tags */}
-      <div className="bg-white rounded-2xl p-4 shadow-sm border border-zinc-100">
-        <h4 className="font-bold text-zinc-900 mb-3 text-base">🏷️ 热门标签</h4>
-        <div className="flex flex-wrap gap-2">
-          {trendingTags.length > 0 ? (
-            trendingTags.map((tag) => (
-              <Link
-                key={tag.label}
-                href={`/?tag=${encodeURIComponent(tag.label)}`}
-                className={`px-3 py-1.5 rounded-full text-sm font-medium transition-transform hover:scale-105 ${tag.color}`}
-              >
-                {tag.label}
-              </Link>
-            ))
-          ) : (
-            <p className="text-sm text-zinc-400">暂无热门标签</p>
-          )}
-        </div>
-      </div>
+    <aside aria-label="发现" className="sticky top-4 hidden h-fit w-80 flex-col gap-4 lg:flex">
+      <h2 className="px-1 text-sm font-bold text-zinc-500">吃货风向标</h2>
 
-       {/* Top Foodies */}
-       <div className="bg-white rounded-2xl p-4 shadow-sm border border-zinc-100">
-        <h4 className="font-bold text-zinc-900 mb-4 text-base">🏆 活跃吃货榜</h4>
-        <div className="space-y-4">
-          {topFoodies.length > 0 ? (
-            topFoodies.map((user) => (
-              <div key={user.name} className="flex items-center gap-3 group cursor-pointer">
-                <div className="w-10 h-10 rounded-full bg-zinc-100 overflow-hidden ring-2 ring-transparent group-hover:ring-orange-200 transition-all">
-                  <img 
-                    src={`https://api.dicebear.com/7.x/initials/svg?seed=${user.seed}`} 
-                    alt={user.name} 
-                    className="w-full h-full object-cover"
+      <section className="rounded-2xl border border-zinc-100 bg-white p-4 shadow-sm">
+        <h3 className="mb-3 flex items-center gap-2 text-base font-bold text-zinc-900">
+          <TrendingUp className="h-4 w-4 text-orange-500" aria-hidden="true" />
+          热门标签
+        </h3>
+        {trending.length > 0 ? (
+          <ul className="flex flex-wrap gap-2">
+            {trending.map((item, index) => (
+              <li key={item.tag}>
+                <Link
+                  href={`/?tag=${encodeURIComponent(item.tag)}`}
+                  className={`inline-block rounded-full px-3 py-1.5 text-sm font-medium transition-transform hover:scale-105 ${TAG_COLORS[index] ?? TAG_COLORS[4]}`}
+                >
+                  {item.tag}
+                  <span className="ml-1 text-xs opacity-60">{item.uses}</span>
+                </Link>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="text-sm text-zinc-500">暂无热门标签</p>
+        )}
+      </section>
+
+      <section className="rounded-2xl border border-zinc-100 bg-white p-4 shadow-sm">
+        <h3 className="mb-4 flex items-center gap-2 text-base font-bold text-zinc-900">
+          <Trophy className="h-4 w-4 text-amber-500" aria-hidden="true" />
+          活跃吃货榜
+        </h3>
+        {topAuthors.length > 0 ? (
+          <ol className="space-y-4">
+            {topAuthors.map((author, index) => (
+              <li key={author.id}>
+                <Link href={`/user/${author.id}`} className="group flex items-center gap-3">
+                  <span className="w-4 text-sm font-bold text-zinc-400">{index + 1}</span>
+                  <Image
+                    src={
+                      author.avatarUrl ??
+                      `https://api.dicebear.com/7.x/initials/svg?seed=${encodeURIComponent(author.username)}`
+                    }
+                    alt=""
+                    width={40}
+                    height={40}
+                    className="h-10 w-10 rounded-full bg-zinc-100 object-cover ring-2 ring-transparent transition-all group-hover:ring-orange-200"
                   />
-                </div>
-                <div className="flex-1 min-w-0">
-                  <div className="font-bold text-sm text-zinc-900">{user.name}</div>
-                  <div className="text-xs text-zinc-400">{user.desc}</div>
-                </div>
-              </div>
-            ))
-          ) : (
-            <p className="text-sm text-zinc-400">暂无数据</p>
-          )}
-        </div>
-      </div>
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-sm font-bold text-zinc-900">
+                      {author.username}
+                    </span>
+                    <span className="block text-xs text-zinc-500">{author.postCount} 条评价</span>
+                  </span>
+                </Link>
+              </li>
+            ))}
+          </ol>
+        ) : (
+          <p className="text-sm text-zinc-500">暂无数据</p>
+        )}
+      </section>
 
-       {/* AI Announcement */}
-       <div className="bg-linear-to-br from-orange-50 to-amber-50 rounded-2xl p-4 border border-orange-100">
-          <h4 className="font-bold text-orange-800 mb-1 text-sm">📢 圈子公告</h4>
-          <p className="text-xs text-orange-700/80 leading-relaxed">
-            {announcement}
-          </p>
-       </div>
-
-       {/* Subtle Signature */}
-       <div className="text-center mt-2">
-         <p className="text-[10px] text-zinc-300 font-mono">CinyaMa</p>
-       </div>
+      <section className="rounded-2xl border border-orange-100 bg-gradient-to-br from-orange-50 to-amber-50 p-4">
+        <h3 className="mb-1 flex items-center gap-2 text-sm font-bold text-orange-900">
+          <Megaphone className="h-4 w-4" aria-hidden="true" />
+          圈子公告
+        </h3>
+        <p className="text-xs leading-relaxed text-orange-800/80">
+          欢迎分享你的美食体验，帮助更多人避免踩雷。真实评价是这个圈子最重要的东西。
+        </p>
+      </section>
     </aside>
-  )
+  );
 }

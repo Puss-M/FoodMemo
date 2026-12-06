@@ -1,83 +1,68 @@
-import { createClient } from '@/lib/supabase/server'
-import { notFound } from 'next/navigation'
-import Navbar from '@/components/Navbar'
-import LeftSidebar from '@/components/LeftSidebar'
-import RightSidebar from '@/components/RightSidebar'
-import MobileNavbar from '@/components/MobileNavbar'
-import PublicProfileView from '@/components/PublicProfileView'
+import { notFound } from "next/navigation";
+import { getAuthenticatedUser, createSupabaseServerClient } from "@/lib/supabase/server";
+import { getProfile, getUserStats, getAchievements, getFeed } from "@/services/feed";
+import { logger } from "@/lib/logger";
+import Navbar from "@/components/Navbar";
+import LeftSidebar from "@/components/LeftSidebar";
+import RightSidebar from "@/components/RightSidebar";
+import MobileNavbar from "@/components/MobileNavbar";
+import ProfileShell from "@/components/profile/ProfileShell";
+import type { FeedReview } from "@/types/domain";
+
+/**
+ * Public profile. Shares ProfileShell with /profile.
+ *
+ * The old version issued seven sequential queries here — including a
+ * subquery-then-`in()` for likes that silently counted 0 when the first query
+ * failed. Stats now come from a single RPC and reviews from `get_feed`.
+ */
+export const dynamic = "force-dynamic";
 
 export default async function UserProfilePage({ params }: { params: Promise<{ id: string }> }) {
-  const { id } = await params
-  const supabase = await createClient()
+  const { id } = await params;
+  const viewer = await getAuthenticatedUser();
+  const supabase = await createSupabaseServerClient();
 
-  // Fetch profile
-  const { data: profile } = await supabase
-    .from('profiles')
-    .select('*')
-    .eq('id', id)
-    .single()
-
-  if (!profile) {
-    notFound()
+  let profile, stats, achievements, initialReviews: FeedReview[];
+  try {
+    [profile, stats, achievements, initialReviews] = await Promise.all([
+      getProfile(supabase, id),
+      getUserStats(supabase, id),
+      getAchievements(supabase, id),
+      getFeed(supabase, { author: id, limit: 20 }).then((page) => page.items),
+    ]);
+  } catch (error) {
+    logger.error("user profile: load failed", { error, userId: id });
+    throw error;
   }
 
-  // Fetch stats (reusing logic from profile page essentially)
-  const { count: postsCount } = await supabase
-    .from('reviews')
-    .select('*', { count: 'exact', head: true })
-    .eq('user_id', id)
+  if (!profile) notFound();
 
-  const { count: likesReceived } = await supabase
-    .from('fm_likes')
-    .select('*', { count: 'exact', head: true })
-    .in('review_id', (
-      await supabase.from('reviews').select('id').eq('user_id', id)
-    ).data?.map((r: any) => r.id) || [])
-
-  const { count: bookmarksMade } = await supabase
-    .from('fm_bookmarks')
-    .select('*', { count: 'exact', head: true })
-    .eq('user_id', id)
-
-  const { count: followersCount } = await supabase
-    .from('follows')
-    .select('*', { count: 'exact', head: true })
-    .eq('following_id', id)
-
-  const { count: followingCount } = await supabase
-    .from('follows')
-    .select('*', { count: 'exact', head: true })
-    .eq('follower_id', id)
-
-  const stats = {
-    total_posts: postsCount || 0,
-    total_likes_received: likesReceived || 0,
-    total_bookmarks_made: bookmarksMade || 0,
-    followers_count: followersCount || 0,
-    following_count: followingCount || 0
-  }
+  const isOwner = viewer?.id === id;
 
   return (
     <main className="min-h-screen bg-zinc-50">
-      <Navbar />
-      
-      <div className="max-w-7xl mx-auto pt-20 px-4">
-        <div className="flex gap-6">
-          <LeftSidebar />
-          
-          <div className="flex-1 max-w-2xl min-w-0">
-             <PublicProfileView 
-                profile={profile} 
-                stats={stats} 
-                profileId={id}
-             />
-          </div>
+      <Navbar currentUser={viewer} />
 
-          <RightSidebar />
+      <div className="mx-auto flex max-w-7xl gap-6 px-4 pt-20 lg:py-8">
+        <LeftSidebar />
+
+        <div className="mx-auto w-full max-w-2xl min-w-0 flex-1">
+          <ProfileShell
+            profile={profile}
+            stats={stats}
+            achievements={achievements}
+            inviteCodes={[]}
+            initialReviews={initialReviews}
+            isOwner={isOwner}
+            currentUserId={viewer?.id}
+          />
         </div>
+
+        <RightSidebar trending={[]} topAuthors={[]} />
       </div>
 
       <MobileNavbar />
     </main>
-  )
+  );
 }

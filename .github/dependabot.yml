@@ -1,0 +1,28 @@
+version: 2
+
+updates:
+  - package-ecosystem: npm
+    directory: "/"
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    groups:
+      # One PR for the framework, one for everything else: keeps the review
+      # queue readable instead of a PR per transitive patch.
+      next:
+        patterns: ["next", "eslint-config-next", "react", "react-dom"]
+      dev-dependencies:
+        dependency-type: development
+    ignore:
+      # Pinned deliberately: next-pwa is a webpack plugin and the build script
+      # relies on --webpack. See docs/adr/0002-webpack-vs-turbopack.md.
+      - dependency-name: "@ducanh2912/next-pwa"
+        update-types: ["version-update:semver-major"]
+
+  - package-ecosystem: github-actions
+    directory: "/"
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]

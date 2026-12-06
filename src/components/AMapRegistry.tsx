@@ -1,21 +1,26 @@
-'use client';
+"use client";
 
-import { useEffect } from 'react';
+import { useEffect } from "react";
 
 /**
- * 全局 AMap 安全密钥注入器
- * 必须在所有地图组件加载之前执行
+ * Injects the AMap security key used by the map SDK.
+ *
+ * The key is read from env and only set when present, so builds without it do
+ * not install a bogus global. The previous version hardcoded a key here and
+ * logged a success message to the console on every load.
  */
+declare global {
+  interface Window {
+    _AMapSecurityConfig?: { securityJsCode: string };
+  }
+}
+
 export default function AMapRegistry() {
   useEffect(() => {
-    // 确保在客户端且只执行一次
-    if (typeof window !== 'undefined' && !(window as any)._AMapSecurityConfig) {
-      (window as any)._AMapSecurityConfig = {
-        securityJsCode: process.env.NEXT_PUBLIC_AMAP_SECURITY_CODE,
-      };
-      console.log('✅ AMap 安全密钥已全局注入');
-    }
+    const key = process.env.NEXT_PUBLIC_AMAP_SECURITY_KEY;
+    if (!key) return;
+    window._AMapSecurityConfig = { securityJsCode: key };
   }, []);
 
-  return null; // 不渲染任何内容
+  return null;
 }

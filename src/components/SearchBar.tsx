@@ -1,83 +1,89 @@
-'use client'
+"use client";
 
-import { Search } from 'lucide-react'
-import { useRouter, useSearchParams } from 'next/navigation'
-import { useState, useEffect } from 'react'
+import { Search } from "lucide-react";
+import { useRouter, useSearchParams } from "next/navigation";
+import { useState } from "react";
+import { CUISINES } from "@/lib/tags";
 
-const CUISINES = ['调酒', '川菜', '火锅', '粤菜', '湘菜', '东北菜', '烧烤', '日韩', '甜点', '小吃', '咖啡', '奶茶', '西餐', '食堂']
-
+/**
+ * Search + cuisine filter.
+ *
+ * Uses the shared CUISINES list (it had drifted from the composer's) and keeps
+ * existing filters when one changes, so picking a cuisine no longer silently
+ * drops the active search term.
+ */
 export default function SearchBar() {
-  const router = useRouter()
-  const searchParams = useSearchParams()
-  const [searchTerm, setSearchTerm] = useState(searchParams.get('q') || '')
+  const router = useRouter();
+  const searchParams = useSearchParams();
+  const urlTerm = searchParams.get("q") ?? "";
+  const [term, setTerm] = useState(urlTerm);
 
-  const activeCuisine = searchParams.get('cuisine')
-
-  // Debounce logic
-  useEffect(() => {
-    const timer = setTimeout(() => {
-        // Only trigger search if value changed and it's not the initial load
-        if (searchTerm !== searchParams.get('q')) {
-            if (searchTerm.trim()) {
-                router.push(`/?q=${encodeURIComponent(searchTerm)}`)
-            } else if (searchTerm === '' && searchParams.get('q')) {
-                // Clear search if empty
-                router.push('/')
-            }
-        }
-    }, 500)
-
-    return () => clearTimeout(timer)
-  }, [searchTerm, router, searchParams])
-
-  const handleSearch = (e: React.FormEvent) => {
-    e.preventDefault()
-    // Immediate search on Enter/Click
-    if (searchTerm.trim()) {
-      router.push(`/?q=${encodeURIComponent(searchTerm)}`)
-    } else {
-      router.push('/')
-    }
+  // Re-sync only when the URL's q actually changes (a real navigation), not on
+  // every render. Remounting the input on a query change is the cheap way to
+  // do this without an effect that calls setState.
+  const [syncedTerm, setSyncedTerm] = useState(urlTerm);
+  if (urlTerm !== syncedTerm) {
+    setSyncedTerm(urlTerm);
+    setTerm(urlTerm);
   }
 
-  const handleCuisineClick = (cuisine: string) => {
-    if (activeCuisine === cuisine) {
-      // Clear filter
-      router.push('/')
-    } else {
-      router.push(`/?cuisine=${encodeURIComponent(cuisine)}`)
+  const activeCuisine = searchParams.get("cuisine");
+
+  function navigate(updates: Record<string, string | null>) {
+    const params = new URLSearchParams(searchParams.toString());
+    for (const [key, value] of Object.entries(updates)) {
+      if (value === null || value === "") params.delete(key);
+      else params.set(key, value);
     }
+    const queryString = params.toString();
+    router.push(queryString ? `/?${queryString}` : "/");
+  }
+
+  function handleSubmit(event: React.FormEvent) {
+    event.preventDefault();
+    navigate({ q: term.trim() || null });
   }
 
   return (
     <div className="mb-6 space-y-4">
-      {/* Search Bar */}
-      <form onSubmit={handleSearch} className="relative">
-        <Search className="absolute left-4 top-1/2 -translate-y-1/2 w-5 h-5 text-zinc-400" />
+      <form onSubmit={handleSubmit} className="relative" role="search">
+        <label htmlFor="feed-search" className="sr-only">
+          搜索广场里的评价
+        </label>
+        <Search
+          className="pointer-events-none absolute top-1/2 left-4 h-5 w-5 -translate-y-1/2 text-zinc-400"
+          aria-hidden="true"
+        />
         <input
-          type="text"
-          value={searchTerm}
-          onChange={(e) => setSearchTerm(e.target.value)}
-          placeholder="搜索评价内容..."
-          className="w-full pl-12 pr-20 py-3 bg-white border border-zinc-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-orange-500/20 focus:border-orange-500 text-zinc-800 placeholder:text-zinc-400"
+          id="feed-search"
+          type="search"
+          value={term}
+          onChange={(e) => setTerm(e.target.value)}
+          placeholder="搜索评价内容…"
+          className="w-full rounded-xl border border-zinc-200 bg-white py-3 pr-20 pl-12 text-zinc-800 placeholder:text-zinc-400 focus:border-orange-500 focus:ring-2 focus:ring-orange-500/20 focus:outline-none"
         />
         <button
           type="submit"
-          disabled={!searchTerm.trim()}
-          className="absolute right-2 top-1/2 -translate-y-1/2 px-4 py-1.5 bg-orange-500 text-white text-sm font-medium rounded-lg hover:bg-orange-600 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+          disabled={!term.trim()}
+          className="absolute top-1/2 right-2 -translate-y-1/2 rounded-lg bg-orange-500 px-4 py-1.5 text-sm font-medium text-white transition-colors hover:bg-orange-600 disabled:cursor-not-allowed disabled:opacity-50"
         >
           搜索
         </button>
       </form>
 
-      {/* Cuisine Filters */}
-      <div className="flex items-center gap-2 overflow-x-auto pb-2 scrollbar-hide">
+      <div
+        role="group"
+        aria-label="按菜系筛选"
+        className="scrollbar-hide flex items-center gap-2 overflow-x-auto pb-2"
+      >
         <button
-          onClick={() => router.push('/')}
-          className={`px-4 py-2 rounded-full text-sm font-medium whitespace-nowrap transition-colors ${
-            !activeCuisine && !searchParams.get('tag') && !searchParams.get('q')
-              ? 'bg-orange-500 text-white'
-              : 'bg-white text-zinc-600 hover:bg-zinc-50 border border-zinc-200'
+          type="button"
+          onClick={() => navigate({ cuisine: null })}
+          aria-pressed={!activeCuisine}
+          className={`rounded-full px-4 py-2 text-sm font-medium whitespace-nowrap transition-colors ${
+            !activeCuisine
+              ? "bg-orange-500 text-white"
+              : "border border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-50"
           }`}
         >
           全部
@@ -85,11 +91,13 @@ export default function SearchBar() {
         {CUISINES.map((cuisine) => (
           <button
             key={cuisine}
-            onClick={() => handleCuisineClick(cuisine)}
-            className={`px-4 py-2 rounded-full text-sm font-medium whitespace-nowrap transition-colors ${
+            type="button"
+            onClick={() => navigate({ cuisine: activeCuisine === cuisine ? null : cuisine })}
+            aria-pressed={activeCuisine === cuisine}
+            className={`rounded-full px-4 py-2 text-sm font-medium whitespace-nowrap transition-colors ${
               activeCuisine === cuisine
-                ? 'bg-orange-500 text-white'
-                : 'bg-white text-zinc-600 hover:bg-zinc-50 border border-zinc-200'
+                ? "bg-orange-500 text-white"
+                : "border border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-50"
             }`}
           >
             {cuisine}
@@ -97,5 +105,5 @@ export default function SearchBar() {
         ))}
       </div>
     </div>
-  )
+  );
 }

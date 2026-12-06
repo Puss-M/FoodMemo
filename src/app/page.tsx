@@ -1,125 +1,132 @@
-import { createClient } from '@/lib/supabase/server'
-import { redirect } from 'next/navigation'
-import Publisher from '@/components/Publisher'
-import ReviewCard from '@/components/ReviewCard'
-import Navbar from '@/components/Navbar'
-import LeftSidebar from '@/components/LeftSidebar'
-import RightSidebar from '@/components/RightSidebar'
-import MobileNavbar from '@/components/MobileNavbar'
-import SearchBar from '@/components/SearchBar'
-import { revalidatePath } from 'next/cache'
-import { UtensilsCrossed } from 'lucide-react'
-import ClusterView from '@/components/ClusterView'
+import { Suspense } from "react";
+import Link from "next/link";
+import { UtensilsCrossed, Sparkles } from "lucide-react";
+import { getAuthenticatedUser, createSupabaseServerClient } from "@/lib/supabase/server";
+import { getFeed, getTrendingTags, getTopAuthors } from "@/services/feed";
+import { feedQuerySchema } from "@/lib/validation";
+import { logger } from "@/lib/logger";
+import Navbar from "@/components/Navbar";
+import LeftSidebar from "@/components/LeftSidebar";
+import RightSidebar from "@/components/RightSidebar";
+import MobileNavbar from "@/components/MobileNavbar";
+import SearchBar from "@/components/SearchBar";
+import Publisher from "@/components/Publisher";
+import FeedList from "@/components/FeedList";
+import ClusterView from "@/components/ClusterView";
 
-export const dynamic = 'force-dynamic'
+/**
+ * Feed page.
+ *
+ * The entire first page — reviews plus their like counts, comment counts and
+ * the viewer's own like/bookmark/follow state — is fetched on the server in one
+ * RPC call (`get_feed`). Previously the client made 5N+1 requests for the same
+ * screen and rendered *every* review with no pagination.
+ *
+ * `dynamic` stays on because the feed depends on the caller's session for
+ * `liked_by_me` / `following_author`.
+ */
+export const dynamic = "force-dynamic";
 
-type Props = {
-  searchParams: Promise<{ tag?: string; cuisine?: string; q?: string }>
-}
+type SearchParams = Promise<{ tag?: string; cuisine?: string; q?: string }>;
 
-export default async function Home(props: Props) {
-  const searchParams = await props.searchParams
-  const supabase = await createClient()
+export default async function Home({ searchParams }: { searchParams: SearchParams }) {
+  const rawParams = await searchParams;
+  const user = await getAuthenticatedUser();
+  const supabase = await createSupabaseServerClient();
 
-  // 1. Auth Check
-  const { data: { session } } = await supabase.auth.getSession()
-  
-  if (!session) {
-    redirect('/login')
+  const parsed = feedQuerySchema.safeParse(rawParams);
+  // Explicit annotation: `query` is read for optional filters below, and
+  // `{}` from the parse fallback would be inferred as an empty object type.
+  const query: { tag?: string; cuisine?: string; q?: string } = parsed.success
+    ? { tag: parsed.data.tag, cuisine: parsed.data.cuisine, q: parsed.data.q }
+    : {};
+
+  let page;
+  let trending: Awaited<ReturnType<typeof getTrendingTags>> = [];
+  let topAuthors: Awaited<ReturnType<typeof getTopAuthors>> = [];
+
+  try {
+    // Independent reads run concurrently instead of in a waterfall.
+    [page, trending, topAuthors] = await Promise.all([
+      getFeed(supabase, {
+        limit: 20,
+        tag: query.tag,
+        cuisine: query.cuisine,
+        q: query.q,
+      }),
+      getTrendingTags(supabase, 5),
+      getTopAuthors(supabase, 3),
+    ]);
+  } catch (error) {
+    logger.error("home: feed load failed", { error });
+    throw error; // handed to error.tsx, which offers a retry
   }
 
-  // 2. Fetch Reviews
-  let query = supabase
-    .from('reviews')
-    .select('*, profiles(username, avatar_url)')
-    .order('created_at', { ascending: false })
+  const heading = query.q
+    ? `🔍 "${query.q}"`
+    : query.cuisine
+      ? `🍜 ${query.cuisine}`
+      : query.tag
+        ? `🏷️ ${query.tag}`
+        : "🔥 实时广场";
 
-  // Filter by tag
-  if (searchParams.tag) {
-    const tag = decodeURIComponent(searchParams.tag)
-    query = query.contains('tags', [tag])
-  }
-
-  // Filter by cuisine
-  if (searchParams.cuisine) {
-    const cuisine = `#${decodeURIComponent(searchParams.cuisine)}`
-    query = query.contains('tags', [cuisine])
-  }
-
-  // Search by content
-  if (searchParams.q) {
-    const searchTerm = decodeURIComponent(searchParams.q)
-    query = query.ilike('content', `%${searchTerm}%`)
-  }
-
-  const { data: reviews, error } = await query
-
-  if (error) {
-    console.error('Error fetching reviews:', error)
-  }
-
-  // 3. Revalidation Action (passed to client component to trigger refresh)
-  async function refreshFeed() {
-    'use server'
-    revalidatePath('/')
-  }
+  const hasFilter = Boolean(query.tag || query.cuisine || query.q);
 
   return (
     <main className="min-h-screen bg-zinc-50 lg:bg-stone-50">
-      <Navbar />
-      
-      <div className="max-w-7xl mx-auto flex gap-6 px-4 lg:py-8 pt-20 pb-28">
-        {/* Left Sidebar (Desktop) */}
+      <Navbar currentUser={user} />
+
+      <div className="mx-auto flex max-w-7xl gap-6 px-4 pt-20 pb-28 lg:py-8">
         <LeftSidebar />
 
-        {/* Main Feed */}
-        <div className="flex-1 min-w-0 max-w-2xl mx-auto w-full">
-          {/* Feed Header */}
+        <div className="mx-auto w-full max-w-2xl min-w-0 flex-1">
           <div className="mb-6 flex items-center gap-2">
-            <h2 className="text-xl font-bold text-zinc-900">
-               {searchParams.q ? `🔍 "${decodeURIComponent(searchParams.q)}"` : searchParams.cuisine ? `🍜 ${decodeURIComponent(searchParams.cuisine)}` : searchParams.tag ? `🏷️ ${decodeURIComponent(searchParams.tag)}` : '🔥 实时广场'}
-            </h2>
-            {(searchParams.tag || searchParams.cuisine || searchParams.q) && (
-                <a href="/" className="text-sm text-zinc-400 hover:text-orange-500 ml-2">清除筛选</a>
+            <h1 className="text-xl font-bold text-zinc-900">{heading}</h1>
+            {hasFilter && (
+              <Link href="/" className="ml-2 text-sm text-zinc-500 hover:text-orange-600">
+                清除筛选
+              </Link>
             )}
             <div className="ml-auto">
-              <ClusterView reviews={reviews || []} />
+              <ClusterView reviewCount={page.items.length} />
             </div>
           </div>
 
-          {/* Search Bar */}
           <SearchBar />
 
-          {/* Publisher */}
-          <Publisher session={session} onPostSuccess={refreshFeed} />
+          {user && <Publisher userId={user.id} />}
 
-          {/* Timeline */}
-          <div className="space-y-4">
-              {reviews?.map((review: any) => (
-                <ReviewCard 
-                  key={review.id} 
-                  review={review} 
-                  currentUserId={session?.user.id}
-                />
-              ))}
-              
-              {(!reviews || reviews.length === 0) && (
-                <div className="text-center py-20 text-zinc-400">
-                  <div className="bg-zinc-100 w-24 h-24 rounded-full flex items-center justify-center mx-auto mb-4">
-                    <UtensilsCrossed className="w-10 h-10 text-zinc-300" />
-                  </div>
-                  <p className="text-lg font-medium text-zinc-600">还没人动筷子？</p>
-                  <p className="text-sm text-orange-500 mt-2">你来发第一条评价吧！✨</p>
+          <Suspense fallback={null}>
+            {page.items.length > 0 ? (
+              <FeedList
+                initialItems={page.items}
+                initialCursor={page.nextCursor}
+                query={{ tag: query.tag, cuisine: query.cuisine, q: query.q }}
+                currentUserId={user?.id}
+              />
+            ) : (
+              <div className="py-20 text-center text-zinc-500">
+                <div className="mx-auto mb-4 flex h-24 w-24 items-center justify-center rounded-full bg-zinc-100">
+                  <UtensilsCrossed className="h-10 w-10 text-zinc-300" aria-hidden="true" />
                 </div>
-              )}
-          </div>
+                <p className="text-lg font-medium text-zinc-600">
+                  {hasFilter ? "没有找到相关的评价" : "还没人动筷子？"}
+                </p>
+                {!hasFilter && (
+                  <p className="mt-2 flex items-center justify-center gap-1 text-sm text-orange-600">
+                    <Sparkles className="h-4 w-4" aria-hidden="true" />
+                    你来发第一条评价吧
+                  </p>
+                )}
+              </div>
+            )}
+          </Suspense>
         </div>
 
-        {/* Right Sidebar (Desktop) */}
-        <RightSidebar />
+        <RightSidebar trending={trending} topAuthors={topAuthors} />
       </div>
 
       <MobileNavbar />
     </main>
-  )
+  );
 }

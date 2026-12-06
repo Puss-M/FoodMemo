@@ -1,422 +1,376 @@
-'use client'
+"use client";
 
-import { useState, useRef, useEffect } from 'react'
-import { createClient } from '@/lib/supabase/client'
-import { Image as ImageIcon, Send, X, Loader2, MapPin } from 'lucide-react'
-import { Session } from '@supabase/supabase-js'
-import { toast } from 'sonner'
-import LocationPicker from './LocationPicker'
-import { useComposerStore } from '@/store/useComposerStore'
+import { useEffect, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
+import { ImagePlus, MapPin, Send, X, Loader2 } from "lucide-react";
+import { toast } from "sonner";
+import { getSupabaseBrowserClient } from "@/lib/supabase/client";
+import { validateImageFile, MAX_IMAGE_BYTES } from "@/lib/validation";
+import { CUISINES, SCENARIOS, PRESET_TAGS, MAX_TAGS } from "@/lib/tags";
+import { createReview } from "@/app/actions";
+import { useComposerStore } from "@/store/useComposerStore";
+import LocationPicker from "@/components/LocationPicker";
+import type { Coords } from "@/types/domain";
 
-const PRESET_TAGS = ['👍 推荐', '💣 避雷', '🏫 食堂']
+const MAX_IMAGES = 9;
 
-// v9.1: Structured tag options
-const CUISINE_OPTIONS = ['调酒', '川菜', '火锅', '粤菜', '湘菜', '东北菜', '江浙菜', '新疆菜', '烧烤', '日韩', '西餐', '东南亚', '甜点', '面食', '小吃', '素食', '咖啡', '奶茶', '轻食']
-const SCENARIO_OPTIONS = ['👤 一人食', '👩‍❤️‍👨 约会', '👯 朋友聚餐', '🍻 部门团建', '💼 商务']
+/**
+ * Compress an image before upload.
+ *
+ * Kept client-side because it saves bandwidth, but it is no longer the only
+ * guard: the bucket has a file-size and MIME allowlist, and the server action
+ * validates the resulting URL list. A client-side-only limit is not a security
+ * control.
+ */
+async function compressImage(file: File): Promise<File> {
+  const bitmap = await createImageBitmap(file);
+  const maxWidth = 1600;
+  const scale = Math.min(1, maxWidth / bitmap.width);
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.round(bitmap.width * scale);
+  canvas.height = Math.round(bitmap.height * scale);
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return file;
+  ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+  bitmap.close();
 
-// Helper to compress image
-const compressImage = async (file: File): Promise<File> => {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader()
-    reader.readAsDataURL(file)
-    reader.onload = (event) => {
-      const img = new Image()
-      img.src = event.target?.result as string
-      img.onload = () => {
-        const canvas = document.createElement('canvas')
-        const maxWidth = 1280
-        const maxHeight = 720
-        let width = img.width
-        let height = img.height
-
-        if (width > height) {
-            if (width > maxWidth) {
-                height *= maxWidth / width
-                width = maxWidth
-            }
-        } else {
-            if (height > maxHeight) {
-                width *= maxHeight / height
-                height = maxHeight
-            }
-        }
-
-        canvas.width = width
-        canvas.height = height
-        const ctx = canvas.getContext('2d')
-        ctx?.drawImage(img, 0, 0, width, height)
-
-        canvas.toBlob((blob) => {
-            if (blob) {
-                const newFile = new File([blob], file.name, {
-                    type: 'image/jpeg',
-                    lastModified: Date.now(),
-                })
-                resolve(newFile)
-            } else {
-                reject(new Error('Canvas is empty'))
-            }
-        }, 'image/jpeg', 0.6) // Quality 0.6 for better compression
-      }
-      img.onerror = (error) => reject(error)
-    }
-    reader.onerror = (error) => reject(error)
-  })
+  const blob = await new Promise<Blob | null>((resolve) =>
+    canvas.toBlob(resolve, "image/jpeg", 0.8),
+  );
+  if (!blob) return file;
+  return new File([blob], "photo.jpg", { type: "image/jpeg" });
 }
 
-export default function Publisher({ session, onPostSuccess }: { session: Session, onPostSuccess: () => Promise<void> | void }) {
-  const supabase = createClient()
-  const [content, setContent] = useState('')
-  const [tags, setTags] = useState('')
-  const [imageFiles, setImageFiles] = useState<File[]>([])
-  const [imagePreviews, setImagePreviews] = useState<string[]>([])
-  const [loading, setLoading] = useState(false)
-  const fileInputRef = useRef<HTMLInputElement>(null)
+export default function Publisher({ userId }: { userId: string }) {
+  const router = useRouter();
+  const { draft, clearDraft } = useComposerStore();
 
-  const [isExpanded, setIsExpanded] = useState(false)
-  const [showLocationPicker, setShowLocationPicker] = useState(false)
-  const [selectedLocation, setSelectedLocation] = useState<{name: string, lat: number, lng: number} | null>(null)
+  const [expanded, setExpanded] = useState(false);
+  const [content, setContent] = useState("");
+  const [selectedTags, setSelectedTags] = useState<string[]>([]);
+  const [files, setFiles] = useState<File[]>([]);
+  const [previews, setPreviews] = useState<string[]>([]);
+  const [location, setLocation] = useState<{ name: string; coords: Coords } | null>(null);
+  const [showLocation, setShowLocation] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
-  const MAX_IMAGES = 9
-
-  // v9.1: Structured tag selections
-  const [selectedCuisine, setSelectedCuisine] = useState<string | null>(null)
-  const [selectedScenario, setSelectedScenario] = useState<string | null>(null)
-
-  // Zustand store for withdraw-to-edit
-  const { draft, clearDraft, hasDraft } = useComposerStore()
-
-  // Consume draft when available (withdraw-to-edit)
+  // Pick up a withdrawn review handed over by the feed.
   useEffect(() => {
-    if (hasDraft && draft) {
-      setContent(draft.content)
-      setTags(draft.tags)
-      setImagePreviews(draft.imageUrls)
-      if (draft.locationName && draft.locationCoords) {
-        setSelectedLocation({
-          name: draft.locationName,
-          lat: draft.locationCoords.lat,
-          lng: draft.locationCoords.lng
-        })
-      }
-      setIsExpanded(true)
-      clearDraft()
-      toast.success('内容已撤回至编辑栏')
-    }
-  }, [hasDraft, draft, clearDraft])
+    if (!draft) return;
+    setContent(draft.content);
+    setSelectedTags(draft.tags);
+    setPreviews(draft.imageUrls);
+    setLocation(
+      draft.locationName && draft.locationCoords
+        ? { name: draft.locationName, coords: draft.locationCoords }
+        : null,
+    );
+    setExpanded(true);
+    clearDraft();
+  }, [draft, clearDraft]);
 
-  const handleImageSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
-    if (e.target.files) {
-      const newFiles = Array.from(e.target.files)
-      const remainingSlots = MAX_IMAGES - imageFiles.length
-      const filesToAdd = newFiles.slice(0, remainingSlots)
-      
-      setImageFiles(prev => [...prev, ...filesToAdd])
-      
-      filesToAdd.forEach(file => {
-        setImagePreviews(prev => [...prev, URL.createObjectURL(file)])
-      })
-    }
-  }
-
-  const removeImage = (index: number) => {
-    setImageFiles(prev => prev.filter((_, i) => i !== index))
-    setImagePreviews(prev => prev.filter((_, i) => i !== index))
-  }
-
-  const clearAllImages = () => {
-    setImageFiles([])
-    setImagePreviews([])
-    if (fileInputRef.current) fileInputRef.current.value = ''
-  }
-
-  const addTag = (tag: string) => {
-    const newTags = tags ? `${tags} ${tag}` : tag
-    setTags(newTags.trim())
-  }
-
-  // Listen for mobile navbar trigger
+  // Revoke outstanding object URLs on unmount: the previous version leaked a
+  // blob per selected image until the page was reloaded.
   useEffect(() => {
-    const handleFocus = () => {
-      setIsExpanded(true)
-      // Small delay to allow expansion
-      setTimeout(() => {
-        document.querySelector('textarea')?.focus()
-      }, 100)
-    }
-    
-    window.addEventListener('focus-publisher', handleFocus)
-    return () => window.removeEventListener('focus-publisher', handleFocus)
-  }, [])
-
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault()
-    if (!content.trim()) return
-
-    setLoading(true)
-    try {
-      const imageUrls: string[] = []
-
-      // Upload Images if exist
-      if (imageFiles.length > 0) {
-        for (const file of imageFiles) {
-          const compressedFile = await compressImage(file)
-          const fileName = `${Date.now()}_${Math.random().toString(36).slice(2)}.jpg`
-          const filePath = `${session.user.id}/${fileName}`
-
-          const { error: uploadError } = await supabase.storage
-            .from('fm-images')
-            .upload(filePath, compressedFile)
-
-          if (uploadError) throw uploadError
-
-          const { data: { publicUrl } } = supabase.storage
-            .from('fm-images')
-            .getPublicUrl(filePath)
-          
-          imageUrls.push(publicUrl)
+    return () => {
+      setPreviews((current) => {
+        for (const url of current) {
+          if (url.startsWith("blob:")) URL.revokeObjectURL(url);
         }
+        return current;
+      });
+    };
+  }, []);
+
+  function handleFiles(event: React.ChangeEvent<HTMLInputElement>) {
+    const selected = Array.from(event.target.files ?? []);
+    const room = MAX_IMAGES - previews.length;
+    if (room <= 0) {
+      toast.error(`最多上传 ${MAX_IMAGES} 张图片`);
+      return;
+    }
+
+    const accepted: File[] = [];
+    for (const file of selected.slice(0, room)) {
+      const problem = validateImageFile(file);
+      if (problem) {
+        toast.error(`${file.name}: ${problem}`);
+        continue;
+      }
+      accepted.push(file);
+    }
+
+    if (accepted.length > 0) {
+      setFiles((prev) => [...prev, ...accepted]);
+      setPreviews((prev) => [...prev, ...accepted.map((f) => URL.createObjectURL(f))]);
+    }
+    if (fileInputRef.current) fileInputRef.current.value = "";
+  }
+
+  function removeImage(index: number) {
+    const url = previews[index];
+    if (url?.startsWith("blob:")) {
+      URL.revokeObjectURL(url);
+      const blobIndex = previews.slice(0, index).filter((p) => p.startsWith("blob:")).length;
+      setFiles((prev) => prev.filter((_, i) => i !== blobIndex));
+    }
+    setPreviews((prev) => prev.filter((_, i) => i !== index));
+  }
+
+  function toggleTag(tag: string) {
+    setSelectedTags((prev) => {
+      if (prev.includes(tag)) return prev.filter((t) => t !== tag);
+      if (prev.length >= MAX_TAGS) {
+        toast.error(`最多选择 ${MAX_TAGS} 个标签`);
+        return prev;
+      }
+      return [...prev, tag];
+    });
+  }
+
+  async function uploadImages(): Promise<string[]> {
+    if (files.length === 0) return [];
+
+    const supabase = getSupabaseBrowserClient();
+    const urls: string[] = [];
+
+    for (const file of files) {
+      const compressed = await compressImage(file);
+      if (compressed.size > MAX_IMAGE_BYTES) {
+        throw new Error("图片压缩后仍然过大");
+      }
+      // The bucket policy requires the first path segment to be the user id.
+      const path = `${userId}/${crypto.randomUUID()}.jpg`;
+
+      const { error } = await supabase.storage
+        .from("fm-images")
+        .upload(path, compressed, { contentType: "image/jpeg", upsert: false });
+      if (error) throw error;
+
+      urls.push(supabase.storage.from("fm-images").getPublicUrl(path).data.publicUrl);
+    }
+
+    return urls;
+  }
+
+  async function handleSubmit(event: React.FormEvent) {
+    event.preventDefault();
+    if (!content.trim() || submitting) return;
+
+    setSubmitting(true);
+    try {
+      const uploaded = files.length > 0 ? await uploadImages() : [];
+      const keptRemote = previews.filter((url) => !url.startsWith("blob:"));
+      const imageUrls = [...keptRemote, ...uploaded];
+
+      const result = await createReview({
+        content: content.trim(),
+        tags: selectedTags,
+        imageUrls,
+        locationName: location?.name ?? null,
+        locationCoords: location?.coords ?? null,
+      });
+
+      if (!result.ok) {
+        toast.error(result.error);
+        return;
       }
 
-      // Insert Review - Merge structured tags with manual tags
-      const manualTags = tags
-        .split(' ')
-        .filter(t => t.startsWith('#'))
-        .map(t => t.trim())
-      
-      // Combine: cuisine + scenario + manual tags
-      const allTags: string[] = []
-      if (selectedCuisine) allTags.push(selectedCuisine)
-      if (selectedScenario) allTags.push(selectedScenario)
-      allTags.push(...manualTags)
-
-      const { error: insertError } = await supabase
-        .from('reviews')
-        .insert({
-          user_id: session.user.id,
-          content: content,
-          image_url: imageUrls.length > 0 ? imageUrls[0] : null,
-          image_urls: imageUrls.length > 0 ? imageUrls : null,
-          tags: allTags.length > 0 ? allTags : null,
-          location_name: selectedLocation?.name,
-          location_coords: selectedLocation ? { lat: selectedLocation.lat, lng: selectedLocation.lng } : null
-        })
-
-      if (insertError) throw insertError
-
-      setContent('')
-      setTags('')
-      setSelectedCuisine(null)
-      setSelectedScenario(null)
-      clearAllImages()
-      setSelectedLocation(null)
-      toast.success('发布成功！')
-      await onPostSuccess()
-      setIsExpanded(false)
-
+      toast.success("发布成功");
+      setContent("");
+      setSelectedTags([]);
+      setFiles([]);
+      setPreviews([]);
+      setLocation(null);
+      setExpanded(false);
+      router.refresh();
     } catch (error) {
-      console.error('Error posting review:', error)
-      toast.error('发布失败，请重试')
+      toast.error(error instanceof Error ? error.message : "发布失败，请重试");
     } finally {
-      setLoading(false)
+      setSubmitting(false);
     }
   }
 
-  if (!isExpanded) {
+  if (!expanded) {
     return (
-      <div 
-        onClick={() => setIsExpanded(true)}
-        className="bg-white rounded-full shadow-sm border border-zinc-100 p-2 mb-8 cursor-pointer hover:shadow-md transition-all flex items-center gap-3"
+      <button
+        id="composer-trigger"
+        type="button"
+        onClick={() => setExpanded(true)}
+        className="mb-8 flex w-full items-center gap-3 rounded-full border border-zinc-200 bg-white p-3 text-left text-sm text-zinc-500 shadow-sm transition-all hover:shadow-md"
       >
-        <div className="w-10 h-10 rounded-full bg-zinc-100 overflow-hidden ml-1 shrink-0">
-           <img 
-              src={`https://api.dicebear.com/7.x/initials/svg?seed=${session.user.email}`} 
-              alt="Avatar" 
-              className="w-full h-full object-cover"
-            />
-        </div>
-        <div className="text-zinc-400 text-sm font-medium flex-1">
-          发现宝藏餐厅了？推荐给兄弟们...
-        </div>
-      </div>
-    )
+        <span className="flex h-8 w-8 items-center justify-center rounded-full bg-orange-100 text-base">
+          ✏️
+        </span>
+        分享你今天吃了什么…
+      </button>
+    );
   }
+
+  const remaining = 1000 - content.length;
 
   return (
-    <>
-      <div className="bg-white rounded-xl shadow-sm border border-zinc-100 p-4 mb-6 transition-all animate-in fade-in zoom-in-95 duration-200">
-        <form onSubmit={handleSubmit}>
-          <div className="flex justify-between items-start mb-2">
-             <textarea
-              value={content}
-              onChange={(e) => setContent(e.target.value)}
-              placeholder="今天吃了什么？真实评价..."
-              className="w-full text-zinc-800 placeholder:text-zinc-400 text-lg resize-none outline-none min-h-[80px]"
-              rows={3}
-              autoFocus
-            />
-            <button type="button" onClick={() => setIsExpanded(false)} className="text-zinc-300 hover:text-zinc-500">
-               <X className="w-5 h-5" />
-            </button>
-          </div>
-          
-          {/* Multi-Image Preview Grid */}
-          {imagePreviews.length > 0 && (
-            <div className={`mt-2 mb-4 grid gap-2 ${
-              imagePreviews.length === 1 ? 'grid-cols-1' :
-              imagePreviews.length === 2 ? 'grid-cols-2' :
-              'grid-cols-3'
-            }`}>
-              {imagePreviews.map((preview, index) => (
-                <div key={index} className="relative aspect-square">
-                  <img 
-                    src={preview} 
-                    alt={`Preview ${index + 1}`} 
-                    className="w-full h-full rounded-lg object-cover border border-zinc-100" 
-                  />
-                  <button
-                    type="button"
-                    onClick={() => removeImage(index)}
-                    className="absolute -top-2 -right-2 bg-zinc-800 text-white p-1 rounded-full shadow-md hover:bg-zinc-900 transition-colors"
-                  >
-                    <X className="w-3 h-3" />
-                  </button>
-                </div>
-              ))}
-              {imageFiles.length < MAX_IMAGES && (
-                <button
-                  type="button"
-                  onClick={() => fileInputRef.current?.click()}
-                  className="aspect-square border-2 border-dashed border-zinc-200 rounded-lg flex items-center justify-center text-zinc-400 hover:border-orange-300 hover:text-orange-500 transition-colors"
-                >
-                  <span className="text-2xl">+</span>
-                </button>
-              )}
-            </div>
-          )}
+    <form
+      onSubmit={handleSubmit}
+      className="mb-8 space-y-3 rounded-2xl border border-zinc-200 bg-white p-4 shadow-sm"
+    >
+      <label htmlFor="review-content" className="sr-only">
+        评价内容
+      </label>
+      <textarea
+        id="review-content"
+        value={content}
+        onChange={(e) => setContent(e.target.value)}
+        maxLength={1000}
+        rows={3}
+        autoFocus
+        placeholder="味道怎么样？值不值得推荐？"
+        className="w-full resize-none rounded-xl bg-zinc-50 px-3 py-2 text-[15px] text-zinc-900 placeholder:text-zinc-400 focus:ring-2 focus:ring-orange-500/20 focus:outline-none"
+      />
+      <div className="text-right text-xs text-zinc-400">还可输入 {remaining} 字</div>
 
-          {/* v9.1: Cuisine Selection */}
-          <div className="mb-3 mt-1">
-            <div className="text-xs text-zinc-400 mb-2 font-medium">🍽️ 菜系</div>
-            <div className="flex flex-wrap gap-2">
-              {CUISINE_OPTIONS.map(cuisine => (
-                <button
-                  key={cuisine}
-                  type="button"
-                  onClick={() => setSelectedCuisine(selectedCuisine === cuisine ? null : cuisine)}
-                  className={`text-xs px-3 py-1.5 rounded-full border transition-colors whitespace-nowrap ${
-                    selectedCuisine === cuisine
-                      ? 'bg-orange-500 text-white border-orange-500'
-                      : 'border-zinc-200 bg-white text-zinc-600 hover:border-orange-300 hover:text-orange-600'
-                  }`}
-                >
-                  {cuisine}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          {/* v9.1: Scenario Selection */}
-          <div className="mb-3">
-            <div className="text-xs text-zinc-400 mb-2 font-medium">🎯 场景</div>
-            <div className="flex flex-wrap gap-2">
-              {SCENARIO_OPTIONS.map(scenario => (
-                <button
-                  key={scenario}
-                  type="button"
-                  onClick={() => setSelectedScenario(selectedScenario === scenario ? null : scenario)}
-                  className={`text-xs px-3 py-1.5 rounded-full border transition-colors whitespace-nowrap ${
-                    selectedScenario === scenario
-                      ? 'bg-blue-500 text-white border-blue-500'
-                      : 'border-zinc-200 bg-white text-zinc-600 hover:border-blue-300 hover:text-blue-600'
-                  }`}
-                >
-                  {scenario}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          {/* Quick preset tags */}
-          <div className="flex flex-wrap gap-2 mb-3">
-            {PRESET_TAGS.map(tag => (
-              <button
-                key={tag}
-                type="button"
-                onClick={() => addTag(tag)}
-                className="text-xs px-2 py-1 bg-zinc-100 text-zinc-600 rounded-full hover:bg-zinc-200 transition-colors"
-              >
-                {tag}
-              </button>
-            ))}
-          </div>
-          
-          {/* Selected Location Display */}
-          {selectedLocation && (
-              <div className="flex items-center gap-1 text-sm text-orange-600 bg-orange-50 w-fit px-2 py-1 rounded-md mb-3 -mt-1">
-                  <MapPin className="w-3.5 h-3.5" />
-                  <span>{selectedLocation.name}</span>
-                  <button type="button" onClick={() => setSelectedLocation(null)} className="ml-1 hover:text-orange-800">
-                      <X className="w-3 h-3" />
-                  </button>
-              </div>
-          )}
-
-          <div className="flex items-center justify-between pt-3 border-t border-zinc-50">
-            <div className="flex items-center gap-3">
-               <button
-                type="button"
-                onClick={() => setShowLocationPicker(true)}
-                className="text-zinc-400 hover:text-orange-500 transition-colors p-2 -ml-2 rounded-full hover:bg-orange-50"
-                title="添加地点"
-              >
-                <MapPin className="w-5 h-5" />
-              </button>
+      {previews.length > 0 && (
+        <ul className="grid grid-cols-3 gap-2">
+          {previews.map((url, index) => (
+            <li key={url} className="relative aspect-square overflow-hidden rounded-lg">
+              {/* eslint-disable-next-line @next/next/no-img-element -- blob: previews cannot go through next/image */}
+              <img src={url} alt="" className="h-full w-full object-cover" />
               <button
                 type="button"
-                onClick={() => fileInputRef.current?.click()}
-                className="text-zinc-400 hover:text-orange-500 transition-colors p-2 -ml-2 rounded-full hover:bg-orange-50"
+                onClick={() => removeImage(index)}
+                aria-label="移除图片"
+                className="absolute top-1 right-1 rounded-full bg-black/60 p-1 text-white"
               >
-                <ImageIcon className="w-5 h-5" />
-                <input 
-                  ref={fileInputRef}
-                  type="file" 
-                  accept="image/*" 
-                  multiple
-                  className="hidden" 
-                  onChange={handleImageSelect}
-                />
+                <X className="h-3 w-3" aria-hidden="true" />
               </button>
-              
-              <input
-                type="text"
-                value={tags}
-                onChange={(e) => setTags(e.target.value)}
-                placeholder="#标签"
-                className="text-sm bg-transparent border-none p-0 w-40 focus:ring-0 text-zinc-600 placeholder:text-zinc-300"
-              />
-            </div>
+            </li>
+          ))}
+        </ul>
+      )}
 
+      <fieldset>
+        <legend className="mb-1 text-xs font-medium text-zinc-500">菜系</legend>
+        <div className="flex flex-wrap gap-1.5">
+          {CUISINES.map((cuisine) => (
             <button
-              type="submit"
-              disabled={!content.trim() || loading}
-              className="bg-orange-500 hover:bg-orange-600 text-white rounded-full px-6 py-2 text-sm font-medium transition-colors disabled:opacity-50 disabled:hover:bg-orange-500 flex items-center gap-2 shadow-sm hover:shadow-orange-200"
+              key={cuisine}
+              type="button"
+              onClick={() => toggleTag(cuisine)}
+              aria-pressed={selectedTags.includes(cuisine)}
+              className={`rounded-full px-2.5 py-1 text-xs transition-colors ${
+                selectedTags.includes(cuisine)
+                  ? "bg-orange-500 text-white"
+                  : "bg-zinc-100 text-zinc-600 hover:bg-zinc-200"
+              }`}
             >
-              {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <>发布 <Send className="w-3 h-3" /></>}
+              {cuisine}
             </button>
-          </div>
-        </form>
+          ))}
+        </div>
+      </fieldset>
+
+      <fieldset>
+        <legend className="mb-1 text-xs font-medium text-zinc-500">场景 / 评价</legend>
+        <div className="flex flex-wrap gap-1.5">
+          {[...SCENARIOS, ...PRESET_TAGS].map((tag) => (
+            <button
+              key={tag}
+              type="button"
+              onClick={() => toggleTag(tag)}
+              aria-pressed={selectedTags.includes(tag)}
+              className={`rounded-full px-2.5 py-1 text-xs transition-colors ${
+                selectedTags.includes(tag)
+                  ? "bg-blue-500 text-white"
+                  : "bg-zinc-100 text-zinc-600 hover:bg-zinc-200"
+              }`}
+            >
+              {tag}
+            </button>
+          ))}
+        </div>
+      </fieldset>
+
+      {location && (
+        <div className="flex items-center gap-2 rounded-lg bg-orange-50 px-3 py-2 text-sm text-orange-800">
+          <MapPin className="h-4 w-4" aria-hidden="true" />
+          {location.name}
+          <button
+            type="button"
+            onClick={() => setLocation(null)}
+            className="ml-auto text-xs text-orange-700 hover:underline"
+          >
+            移除
+          </button>
+        </div>
+      )}
+
+      <div className="flex items-center justify-between border-t border-zinc-100 pt-3">
+        <div className="flex items-center gap-1">
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept="image/jpeg,image/png,image/webp"
+            multiple
+            onChange={handleFiles}
+            className="hidden"
+            id="review-images"
+          />
+          <label
+            htmlFor="review-images"
+            className="cursor-pointer rounded-lg p-2 text-zinc-500 transition-colors hover:bg-zinc-100 hover:text-zinc-900"
+            aria-label="添加图片"
+          >
+            <ImagePlus className="h-5 w-5" aria-hidden="true" />
+          </label>
+          <button
+            type="button"
+            onClick={() => setShowLocation(true)}
+            aria-label="添加位置"
+            className="rounded-lg p-2 text-zinc-500 transition-colors hover:bg-zinc-100 hover:text-zinc-900"
+          >
+            <MapPin className="h-5 w-5" aria-hidden="true" />
+          </button>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              setExpanded(false);
+              setContent("");
+              setFiles([]);
+              setPreviews([]);
+              setSelectedTags([]);
+            }}
+            className="rounded-xl px-3 py-2 text-sm text-zinc-500 hover:bg-zinc-100"
+          >
+            取消
+          </button>
+          <button
+            type="submit"
+            disabled={!content.trim() || submitting}
+            className="inline-flex items-center gap-2 rounded-xl bg-orange-500 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-orange-600 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            {submitting ? (
+              <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+            ) : (
+              <Send className="h-4 w-4" aria-hidden="true" />
+            )}
+            发布
+          </button>
+        </div>
       </div>
 
-      {showLocationPicker && (
-        <LocationPicker 
-            onLocationSelect={(loc) => {
-                setSelectedLocation(loc)
-                setShowLocationPicker(false)
-            }} 
-            onClose={() => setShowLocationPicker(false)} 
+      {showLocation && (
+        <LocationPicker
+          onSelect={(selected) => {
+            setLocation({ name: selected.name, coords: { lat: selected.lat, lng: selected.lng } });
+            setShowLocation(false);
+          }}
+          onClose={() => setShowLocation(false)}
         />
       )}
-    </>
-  )
+    </form>
+  );
 }

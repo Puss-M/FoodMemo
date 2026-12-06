@@ -1,26 +1,20 @@
 import { createBrowserClient } from "@supabase/ssr";
+import { env } from "@/lib/env";
+import type { Database } from "@/types/database";
 
-export function createClient() {
-  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
-  const supabaseKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+/**
+ * Browser Supabase client.
+ *
+ * A single module-level instance is shared by every component. Creating a
+ * client inside a component body (the previous pattern, 14 times over) makes it
+ * an unstable `useEffect` dependency, so effects re-run on every render.
+ */
+let client: ReturnType<typeof createBrowserClient<Database>> | undefined;
 
-  // Return a mock client or handle gracefully if env vars are missing
-  if (!supabaseUrl || !supabaseKey) {
-    // During development/build, return a mock client with basic functionality
-    // This prevents build errors while allowing the application to work when deployed
-    return {
-      auth: {
-        signInWithPassword: async () => ({ error: new Error('Supabase not configured') }),
-        signUp: async () => ({ error: new Error('Supabase not configured') })
-      },
-      from: () => ({
-        select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: null }) }) })
-      })
-    } as any;
-  }
-
-  return createBrowserClient(
-    supabaseUrl,
-    supabaseKey
+export function getSupabaseBrowserClient() {
+  client ??= createBrowserClient<Database>(
+    env.NEXT_PUBLIC_SUPABASE_URL,
+    env.NEXT_PUBLIC_SUPABASE_ANON_KEY,
   );
+  return client;
 }

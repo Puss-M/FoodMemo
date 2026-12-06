@@ -1,54 +1,51 @@
-import { createServerClient, type CookieOptions } from '@supabase/ssr'
-import { cookies } from 'next/headers'
+import { createServerClient } from "@supabase/ssr";
+import { cookies } from "next/headers";
+import { env } from "@/lib/env";
+import type { Database } from "@/types/database";
 
-export async function createClient() {
-  const cookieStore = await cookies()
-  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL
-  const supabaseKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY
+/**
+ * Server Supabase client bound to the request's cookie jar.
+ *
+ * There is deliberately no mock fallback any more. The old version returned a
+ * fake client when env vars were missing, which made a misconfigured deploy
+ * look like "empty database" instead of failing at startup.
+ */
+export async function createSupabaseServerClient() {
+  const cookieStore = await cookies();
 
-  // Return a mock client or handle gracefully if env vars are missing
-  if (!supabaseUrl || !supabaseKey) {
-    // During development/build, return a mock client with basic functionality
-    // This prevents build errors while allowing the application to work when deployed
-    return {
-      auth: {
-        getSession: async () => ({ data: { session: null } })
-      },
-      from: () => ({
-        select: () => ({ 
-          order: () => ({ data: [], error: null })
-        })
-      })
-    } as any
-  }
-
-  return createServerClient(
-    supabaseUrl,
-    supabaseKey,
+  return createServerClient<Database>(
+    env.NEXT_PUBLIC_SUPABASE_URL,
+    env.NEXT_PUBLIC_SUPABASE_ANON_KEY,
     {
       cookies: {
-        get(name: string) {
-          return cookieStore.get(name)?.value
+        getAll() {
+          return cookieStore.getAll();
         },
-        set(name: string, value: string, options: CookieOptions) {
+        setAll(cookiesToSet) {
           try {
-            cookieStore.set({ name, value, ...options })
-          } catch (error) {
-            // The `set` method was called from a Server Component.
-            // This can be ignored if you have middleware refreshing
-            // user sessions.
-          }
-        },
-        remove(name: string, options: CookieOptions) {
-          try {
-            cookieStore.set({ name, value: '', ...options })
-          } catch (error) {
-            // The `delete` method was called from a Server Component.
-            // This can be ignored if you have middleware refreshing
-            // user sessions.
+            for (const { name, value, options } of cookiesToSet) {
+              cookieStore.set(name, value, options);
+            }
+          } catch {
+            // Server Components cannot write cookies. This is expected: proxy.ts
+            // refreshes the session and persists the rotated cookie instead.
           }
         },
       },
-    }
-  )
+    },
+  );
+}
+
+/**
+ * Authoritative authenticated user.
+ *
+ * `getUser()` verifies the JWT against the Auth server; `getSession()` only
+ * decodes the cookie and must never gate authorization. Every server-side
+ * guard goes through here.
+ */
+export async function getAuthenticatedUser() {
+  const supabase = await createSupabaseServerClient();
+  const { data, error } = await supabase.auth.getUser();
+  if (error || !data.user) return null;
+  return data.user;
 }

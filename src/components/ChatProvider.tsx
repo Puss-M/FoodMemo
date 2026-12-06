@@ -1,35 +1,37 @@
-'use client'
+"use client";
 
-import { useChatStore } from '@/store/useChatStore'
-import ChatWindow from '@/components/ChatWindow'
-import { useEffect, useState } from 'react'
-import { createClient } from '@/lib/supabase/client'
+import { useEffect, useState } from "react";
+import { useChatStore } from "@/store/useChatStore";
+import { getSupabaseBrowserClient } from "@/lib/supabase/client";
+import ChatWindow from "@/components/ChatWindow";
 
+/**
+ * Mounts the chat window when a conversation is requested.
+ *
+ * The session is resolved once here rather than in every consumer; the client
+ * is the shared singleton, so this no longer re-subscribes on each render.
+ */
 export default function ChatProvider({ children }: { children: React.ReactNode }) {
-  const { isOpen, targetUser, closeChat } = useChatStore()
-  const [currentUserId, setCurrentUserId] = useState<string | null>(null)
-  const supabase = createClient()
+  const { isOpen, targetUser, closeChat } = useChatStore();
+  const [currentUserId, setCurrentUserId] = useState<string | null>(null);
 
   useEffect(() => {
-    const getUser = async () => {
-      const { data: { user } } = await supabase.auth.getUser()
-      if (user) {
-        setCurrentUserId(user.id)
-      }
-    }
-    getUser()
-  }, [supabase])
+    let cancelled = false;
+    void (async () => {
+      const { data } = await getSupabaseBrowserClient().auth.getUser();
+      if (!cancelled) setCurrentUserId(data.user?.id ?? null);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   return (
     <>
       {children}
       {isOpen && targetUser && currentUserId && (
-        <ChatWindow
-          currentUserId={currentUserId}
-          targetUser={targetUser}
-          onClose={closeChat}
-        />
+        <ChatWindow currentUserId={currentUserId} targetUser={targetUser} onClose={closeChat} />
       )}
     </>
-  )
+  );
 }

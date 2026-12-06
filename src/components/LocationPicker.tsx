@@ -1,149 +1,176 @@
-'use client'
+"use client";
 
-import { useState, useEffect } from 'react'
-import { MapPin, X } from 'lucide-react'
+import { useCallback, useEffect, useRef, useState } from "react";
+import { MapPin } from "lucide-react";
+import { Modal } from "@/components/ui/Modal";
 
-interface LocationPickerProps {
-  onLocationSelect: (location: { name: string; address: string; lat: number; lng: number }) => void
-  onClose: () => void
+interface Poi {
+  title: string;
+  address: string;
+  point: { lat: number; lng: number };
 }
 
-export default function LocationPicker({ onLocationSelect, onClose }: LocationPickerProps) {
-  const [keyword, setKeyword] = useState('')
-  const [results, setResults] = useState<any[]>([])
-  const [loading, setLoading] = useState(false)
-  const [mapLoaded, setMapLoaded] = useState(false)
+interface LocationPickerProps {
+  onSelect: (location: { name: string; address: string; lat: number; lng: number }) => void;
+  onClose: () => void;
+}
+
+/** Minimal shape of the Baidu Maps globals we actually touch. */
+interface SearchResultSet {
+  getCurrentNumPois: () => number;
+  getPoi: (index: number) => Poi;
+}
+
+declare global {
+  interface Window {
+    BMap: {
+      LocalSearch: new (
+        city: string,
+        options: { onSearchComplete: (results: SearchResultSet) => void },
+      ) => { search: (keyword: string) => void; getStatus: () => number };
+    };
+    BMAP_STATUS_SUCCESS: number;
+    initBaiduMap?: () => void;
+  }
+}
+
+/**
+ * Location picker.
+ *
+ * Renders inside the shared Modal primitive, so it gains Escape-to-close, a
+ * focus trap and a labelled close button it did not have before.
+ *
+ * Behaviour is otherwise unchanged: the Baidu SDK is injected on mount and
+ * removed on unmount, and typing triggers a debounced search. The callback is
+ * declared before the effect that uses it and memoised, so the debounce effect
+ * has honest dependencies.
+ */
+export default function LocationPicker({ onSelect, onClose }: LocationPickerProps) {
+  const [keyword, setKeyword] = useState("");
+  const [results, setResults] = useState<Poi[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [mapLoaded, setMapLoaded] = useState(false);
+  const activeSearchRef = useRef<{ getStatus: () => number } | null>(null);
 
   useEffect(() => {
-    // 动态加载百度地图 SDK
-    const script = document.createElement('script')
-    script.src = `https://api.map.baidu.com/api?v=3.0&ak=${process.env.NEXT_PUBLIC_BAIDU_MAP_AK}&callback=initBaiduMap`
-    script.async = true
-    
-    window.initBaiduMap = () => {
-      setMapLoaded(true)
+    if (window.BMap) {
+      // Already loaded by a previous open: flip the flag from a microtask so
+      // this is not a synchronous setState inside the effect body.
+      queueMicrotask(() => setMapLoaded(true));
+      return;
     }
-    
-    document.head.appendChild(script)
+
+    const script = document.createElement("script");
+    script.src = `https://api.map.baidu.com/api?v=3.0&ak=${process.env.NEXT_PUBLIC_BAIDU_MAP_AK ?? ""}&callback=initBaiduMap`;
+    script.async = true;
+    script.dataset.baiduMap = "true";
+
+    window.initBaiduMap = () => setMapLoaded(true);
+    document.head.appendChild(script);
 
     return () => {
-      document.head.removeChild(script)
-      delete window.initBaiduMap
-    }
-  }, [])
+      script.remove();
+      delete window.initBaiduMap;
+    };
+  }, []);
 
-  // 自动搜索：当输入内容变化时，延迟500ms后自动搜索
-  useEffect(() => {
-    if (!keyword.trim() || !mapLoaded) {
-      setResults([])
-      return
-    }
+  const handleSearch = useCallback(async () => {
+    const term = keyword.trim();
+    if (!term || !mapLoaded) return;
 
-    const timer = setTimeout(() => {
-      handleSearch()
-    }, 500)
-
-    return () => clearTimeout(timer)
-  }, [keyword, mapLoaded])
-
-  const handleSearch = async () => {
-    if (!keyword.trim() || !mapLoaded) return
-    
-    setLoading(true)
-    
+    setLoading(true);
     try {
-      const localSearch = new window.BMap.LocalSearch('成都', {
-        onSearchComplete: (results: any) => {
+      const localSearch = new window.BMap.LocalSearch("成都", {
+        onSearchComplete: (result) => {
           if (localSearch.getStatus() === window.BMAP_STATUS_SUCCESS) {
-            const pois = []
-            for (let i = 0; i < results.getCurrentNumPois(); i++) {
-              pois.push(results.getPoi(i))
+            const pois: Poi[] = [];
+            for (let i = 0; i < result.getCurrentNumPois(); i++) {
+              pois.push(result.getPoi(i));
             }
-            setResults(pois)
+            setResults(pois);
           } else {
-            setResults([])
+            setResults([]);
           }
-          setLoading(false)
-        }
-      })
-      
-      localSearch.search(keyword)
-    } catch (error) {
-      console.error('搜索失败:', error)
-      setLoading(false)
+          setLoading(false);
+        },
+      });
+      activeSearchRef.current = localSearch;
+      localSearch.search(term);
+    } catch {
+      setResults([]);
+      setLoading(false);
     }
-  }
+  }, [keyword, mapLoaded]);
 
-  const handleSelect = (poi: any) => {
-    onLocationSelect({
+  // Debounced auto-search: 500ms after typing stops.
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      if (!keyword.trim() || !mapLoaded) {
+        setResults([]);
+        return;
+      }
+      void handleSearch();
+    }, 500);
+    return () => clearTimeout(timer);
+  }, [keyword, mapLoaded, handleSearch]);
+
+  function handleSelect(poi: Poi) {
+    onSelect({
       name: poi.title,
       address: poi.address,
       lat: poi.point.lat,
-      lng: poi.point.lng
-    })
+      lng: poi.point.lng,
+    });
   }
 
   return (
-    <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
-      <div className="bg-white rounded-2xl w-full max-w-2xl max-h-[80vh] flex flex-col">
-        {/* Header */}
-        <div className="p-4 border-b border-zinc-100 flex items-center gap-3">
-          <MapPin className="w-5 h-5 text-orange-500" />
+    <Modal open onClose={onClose} title="选择地点">
+      <div className="p-4">
+        <div className="mb-3 flex items-center gap-3">
+          <MapPin className="h-5 w-5 text-orange-500" aria-hidden="true" />
+          <label htmlFor="location-search" className="sr-only">
+            搜索地点
+          </label>
           <input
+            id="location-search"
             type="text"
             value={keyword}
             onChange={(e) => setKeyword(e.target.value)}
             placeholder="搜索地点（如：西南财经大学）"
-            className="flex-1 outline-none text-lg"
+            className="flex-1 rounded-lg border border-zinc-200 px-3 py-2 text-base outline-none focus:border-orange-500"
             autoFocus
           />
           {loading && (
-            <div className="text-sm text-zinc-400 flex items-center gap-2">
-              <div className="w-4 h-4 border-2 border-orange-500 border-t-transparent rounded-full animate-spin"></div>
-              搜索中...
-            </div>
+            <span className="text-sm text-zinc-500" role="status">
+              搜索中…
+            </span>
           )}
-          <button onClick={onClose} className="p-2 hover:bg-zinc-100 rounded-lg">
-            <X className="w-5 h-5" />
-          </button>
         </div>
 
-        {/* Results */}
-        <div className="flex-1 overflow-y-auto p-4">
-          {!mapLoaded && (
-            <div className="text-center py-12 text-zinc-400">
-              地图加载中...
-            </div>
-          )}
-          
+        <div className="max-h-[55vh] overflow-y-auto">
+          {!mapLoaded && <p className="py-12 text-center text-zinc-500">地图加载中…</p>}
+
           {mapLoaded && results.length === 0 && !loading && (
-            <div className="text-center py-12 text-zinc-400">
-              {keyword ? '未找到相关地点' : '请输入地点名称搜索'}
-            </div>
+            <p className="py-12 text-center text-zinc-500">
+              {keyword ? "未找到相关地点" : "请输入地点名称搜索"}
+            </p>
           )}
 
           <div className="space-y-2">
-            {results.map((poi, index) => (
+            {results.map((poi) => (
               <button
-                key={index}
+                key={`${poi.title}-${poi.point.lat}-${poi.point.lng}`}
+                type="button"
                 onClick={() => handleSelect(poi)}
-                className="w-full text-left p-4 hover:bg-orange-50 rounded-lg border border-zinc-100 hover:border-orange-200 transition-colors"
+                className="w-full rounded-lg border border-zinc-100 p-4 text-left transition-colors hover:border-orange-200 hover:bg-orange-50"
               >
-                <div className="font-medium text-zinc-900">{poi.title}</div>
-                <div className="text-sm text-zinc-500 mt-1">{poi.address}</div>
+                <span className="block font-medium text-zinc-900">{poi.title}</span>
+                <span className="mt-1 block text-sm text-zinc-500">{poi.address}</span>
               </button>
             ))}
           </div>
         </div>
       </div>
-    </div>
-  )
-}
-
-declare global {
-  interface Window {
-    BMap: any
-    BMAP_STATUS_SUCCESS: any
-    initBaiduMap?: () => void
-  }
+    </Modal>
+  );
 }

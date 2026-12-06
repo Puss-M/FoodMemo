@@ -1,0 +1,11 @@
+node_modules
+.next
+coverage
+playwright-report
+test-results
+public/sw.js
+public/sw.js.map
+public/workbox-*.js
+package-lock.json
+src/types/database.ts
+supabase/migrations

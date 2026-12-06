@@ -1,72 +1,95 @@
-'use client'
+"use client";
 
-import { createClient } from '@/lib/supabase/client'
-import { useRouter } from 'next/navigation'
-import { LogOut, Utensils } from 'lucide-react'
+import Link from "next/link";
+import Image from "next/image";
+import { useRouter } from "next/navigation";
+import { LogOut, Utensils } from "lucide-react";
+import type { User } from "@supabase/supabase-js";
+import { getSupabaseBrowserClient } from "@/lib/supabase/client";
+import { useEffect, useState } from "react";
 
-import { useEffect, useState } from 'react'
-import Link from 'next/link'
+interface ProfileLite {
+  username: string;
+  avatar_url: string | null;
+}
 
-export default function Navbar() {
-  const supabase = createClient()
-  const router = useRouter()
-  const [avatarUrl, setAvatarUrl] = useState<string | null>(null)
-  const [username, setUsername] = useState<string | null>(null)
+/**
+ * Mobile top bar.
+ *
+ * The session arrives as a server prop instead of being refetched with
+ * `supabase.auth.getUser()` on mount, which used to cost a round trip on every
+ * page before the avatar could render. Only the display fields are fetched
+ * client-side, and only once.
+ */
+export default function Navbar({ currentUser }: { currentUser: User | null }) {
+  const router = useRouter();
+  const [profile, setProfile] = useState<ProfileLite | null>(null);
 
   useEffect(() => {
-    const getProfile = async () => {
-      const { data: { user } } = await supabase.auth.getUser()
-      if (user) {
-        const { data: profile } = await supabase
-          .from('profiles')
-          .select('avatar_url, username')
-          .eq('id', user.id)
-          .single()
-        
-        if (profile) {
-          setAvatarUrl(profile.avatar_url)
-          setUsername(profile.username)
-        }
-      }
-    }
-    getProfile()
-  }, [supabase])
+    if (!currentUser) return;
+    let cancelled = false;
 
-  const handleLogout = async () => {
-    await supabase.auth.signOut()
-    router.refresh()
-    router.push('/login')
+    void (async () => {
+      const supabase = getSupabaseBrowserClient();
+      const { data } = await supabase
+        .from("profiles")
+        .select("username, avatar_url")
+        .eq("id", currentUser.id)
+        .maybeSingle();
+      if (!cancelled) setProfile(data);
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [currentUser]);
+
+  async function handleLogout() {
+    await getSupabaseBrowserClient().auth.signOut();
+    router.push("/login");
+    router.refresh();
   }
 
   return (
-    <nav className="fixed top-0 left-0 right-0 h-14 bg-white/80 backdrop-blur-md border-b border-zinc-100 flex items-center justify-center z-50 lg:hidden">
-      <div className="w-full max-w-2xl px-4 flex items-center justify-between">
-        <div className="flex items-center gap-2 text-orange-600 font-bold text-lg cursor-pointer" onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}>
-          <Utensils className="w-5 h-5" />
+    <nav
+      aria-label="主导航"
+      className="fixed inset-x-0 top-0 z-50 flex h-14 items-center justify-center border-b border-zinc-100 bg-white/80 backdrop-blur-md lg:hidden"
+    >
+      <div className="flex w-full max-w-2xl items-center justify-between px-4">
+        <Link href="/" className="flex items-center gap-2 text-lg font-bold text-orange-600">
+          <Utensils className="h-5 w-5" aria-hidden="true" />
           <span>FoodMemo</span>
-        </div>
-        
-        <div className="flex items-center gap-3">
-          {/* User Avatar */}
-          <div className="flex items-center gap-2">
-            <div className="w-8 h-8 rounded-full bg-zinc-200 flex items-center justify-center overflow-hidden">
-               {avatarUrl ? (
-                 <img src={avatarUrl} alt="Avatar" className="w-full h-full object-cover" />
-               ) : (
-                 <span className="text-zinc-500 text-sm font-bold">{username?.[0]?.toUpperCase() || 'U'}</span>
-               )}
-            </div>
-          </div>
+        </Link>
 
-          <button 
+        <div className="flex items-center gap-3">
+          <Link href="/profile" aria-label="我的主页">
+            <span className="flex h-8 w-8 items-center justify-center overflow-hidden rounded-full bg-zinc-200">
+              {profile?.avatar_url ? (
+                <Image
+                  src={profile.avatar_url}
+                  alt={`${profile.username} 的头像`}
+                  width={32}
+                  height={32}
+                  className="h-full w-full object-cover"
+                />
+              ) : (
+                <span className="text-sm font-bold text-zinc-500">
+                  {profile?.username?.[0]?.toUpperCase() ?? "U"}
+                </span>
+              )}
+            </span>
+          </Link>
+
+          <button
+            type="button"
             onClick={handleLogout}
-            className="p-2 text-zinc-400 hover:text-zinc-800 transition-colors rounded-full hover:bg-zinc-100"
-            title="登出"
+            aria-label="退出登录"
+            className="rounded-full p-2 text-zinc-500 transition-colors hover:bg-zinc-100 hover:text-zinc-900"
           >
-            <LogOut className="w-5 h-5" />
+            <LogOut className="h-5 w-5" aria-hidden="true" />
           </button>
         </div>
       </div>
     </nav>
-  )
+  );
 }

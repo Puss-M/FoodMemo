@@ -1,76 +1,75 @@
-import { createClient } from '@/lib/supabase/server'
-import { redirect } from 'next/navigation'
-import Navbar from '@/components/Navbar'
-import LeftSidebar from '@/components/LeftSidebar'
-import RightSidebar from '@/components/RightSidebar'
-import MobileNavbar from '@/components/MobileNavbar'
-import ProfileView from './ProfileView'
+import { notFound } from "next/navigation";
+import { getAuthenticatedUser, createSupabaseServerClient } from "@/lib/supabase/server";
+import {
+  getProfile,
+  getUserStats,
+  getAchievements,
+  getInvitationCodes,
+  getFeed,
+} from "@/services/feed";
+import { logger } from "@/lib/logger";
+import Navbar from "@/components/Navbar";
+import LeftSidebar from "@/components/LeftSidebar";
+import RightSidebar from "@/components/RightSidebar";
+import MobileNavbar from "@/components/MobileNavbar";
+import ProfileShell from "@/components/profile/ProfileShell";
+import type { FeedReview } from "@/types/domain";
 
-export const dynamic = 'force-dynamic'
+/**
+ * Own profile (`/profile`).
+ *
+ * Shares ProfileShell with /user/[id]; the two used to be ~300-line
+ * near-identical components that both refetched the same profile, achievements
+ * and tab content from the browser. All of it now resolves on the server in one
+ * concurrent pass.
+ */
+export const dynamic = "force-dynamic";
 
 export default async function ProfilePage() {
-  const supabase = await createClient()
+  const viewer = await getAuthenticatedUser();
+  if (!viewer) notFound();
 
-  // 1. Auth Check
-  const { data: { session } } = await supabase.auth.getSession()
-  
-  if (!session) {
-    redirect('/login')
+  const supabase = await createSupabaseServerClient();
+
+  let profile, stats, achievements, inviteCodes, initialReviews: FeedReview[];
+  try {
+    [profile, stats, achievements, inviteCodes, initialReviews] = await Promise.all([
+      getProfile(supabase, viewer.id),
+      getUserStats(supabase, viewer.id),
+      getAchievements(supabase, viewer.id),
+      getInvitationCodes(supabase, viewer.id),
+      getFeed(supabase, { author: viewer.id, limit: 20 }).then((page) => page.items),
+    ]);
+  } catch (error) {
+    logger.error("profile: load failed", { error, userId: viewer.id });
+    throw error;
   }
 
-  const userId = session.user.id
-
-  // 2. Fetch User Profile
-  const { data: profile } = await supabase
-    .from('profiles')
-    .select('*')
-    .eq('id', userId)
-    .single()
-    
-  // 3. Fetch Stats (using the view we created)
-  const { data: stats } = await supabase
-    .from('user_stats_view')
-    .select('*')
-    .eq('user_id', userId)
-    .single()
-
-  // 4. Fetch Generated Invitation Codes
-  const { data: inviteCodes } = await supabase
-    .from('fm_invitation_codes')
-    .select(`
-      *,
-      invitee:used_by (
-        username,
-        avatar_url
-      )
-    `)
-    .eq('generated_by', userId)
-    .order('created_at', { ascending: false })
+  if (!profile) notFound();
 
   return (
-    <main className="min-h-screen bg-zinc-50 lg:bg-stone-50">
-      <Navbar />
-      
-      <div className="max-w-7xl mx-auto flex gap-6 px-4 lg:py-8 pt-20 pb-28">
+    <main className="min-h-screen bg-zinc-50">
+      <Navbar currentUser={viewer} />
+
+      <div className="mx-auto flex max-w-7xl gap-6 px-4 pt-20 lg:py-8">
         <LeftSidebar />
 
-        <div className="flex-1 min-w-0 max-w-2xl mx-auto w-full">
-            <ProfileView 
-                profile={profile} 
-                stats={stats} 
-                userId={userId} 
-                inviteCodes={inviteCodes || []}
-            />
-            
-            <div className="mt-12 text-center text-xs text-zinc-300 font-light">
-                Designed & Built by FoodMemo Team
-            </div>
+        <div className="mx-auto w-full max-w-2xl min-w-0 flex-1">
+          <ProfileShell
+            profile={profile}
+            stats={stats}
+            achievements={achievements}
+            inviteCodes={inviteCodes}
+            initialReviews={initialReviews}
+            isOwner
+            currentUserId={viewer.id}
+          />
         </div>
 
-        <RightSidebar />
+        <RightSidebar trending={[]} topAuthors={[]} />
       </div>
 
       <MobileNavbar />
     </main>
-  )
+  );
 }
