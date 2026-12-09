@@ -10,6 +10,14 @@
 
 ---
 
+## 先体验，不用邀请码
+
+下载或克隆仓库后，用浏览器直接打开 [docs/demo/index.html](docs/demo/index.html)，不用启动服务器。点「我关注的人」，收藏一条餐评，再切到「我的收藏」；取消最后一条收藏时可看到空状态。刷新会重置选择。
+
+这是供评审体验的独立静态样例，只包含虚构人物和店铺，不访问网络，也不改变正式应用的邀请制、鉴权和数据库。要验收完整应用，请用下方的本地开发流程。
+
+可选回归检查：安装 Python 的 Playwright 和 Chromium（`pip install playwright`、`python -m playwright install chromium`），再运行 `python docs/demo/test_demo.py`；已有 Chromium 时可用环境变量 `CHROMIUM_PATH` 指定路径。
+
 ## 为什么这个项目值得一看
 
 大多数"美食点评"应用解决的是**信息密度**问题；FoodMemo 解决的是**信任**问题——

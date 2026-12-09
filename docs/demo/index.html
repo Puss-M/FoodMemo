@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <meta
+    http-equiv="Content-Security-Policy"
+    content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'none'; base-uri 'none'; form-action 'none'"
+  />
+  <title>FoodMemo · 周五午餐手记</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0;
+      background: #f7f4ec;
+      color: #272b21;
+      font:
+        1rem/1.55 system-ui,
+        sans-serif;
+    }
+    main {
+      max-width: 46rem;
+      margin: auto;
+      padding: 2rem 1rem;
+    }
+    header {
+      border-top: 5px solid #34583d;
+      padding: 1.5rem 0;
+    }
+    h1 {
+      font-size: clamp(2rem, 7vw, 4rem);
+      line-height: 1.05;
+      margin: 0.6rem 0;
+    }
+    small {
+      color: #45533d;
+    }
+    button {
+      font: inherit;
+      border: 1px solid #747865;
+      color: inherit;
+      background: white;
+      border-radius: 0.5rem;
+      padding: 0.45rem 0.8rem;
+      cursor: pointer;
+    }
+    button[aria-pressed="true"] {
+      background: #34583d;
+      color: white;
+    }
+    button:focus-visible {
+      outline: 3px solid #955621;
+      outline-offset: 2px;
+    }
+    nav {
+      display: flex;
+      gap: 0.5rem;
+      flex-wrap: wrap;
+    }
+    article {
+      background: #fff;
+      border-left: 3px solid #b7c49f;
+      padding: 0.9rem 1.2rem;
+      margin: 0.8rem 0;
+    }
+    article h2 {
+      font-size: 1.16rem;
+      margin: 0.3rem 0;
+    }
+    article p {
+      margin: 0.4rem 0;
+    }
+    footer {
+      border-top: 1px solid #bbc0ae;
+      padding-top: 1rem;
+    }
+  </style>
+  <main>
+    <header>
+      <small>FOODMEMO / 合成数据体验</small>
+      <h1>周五午餐手记</h1>
+      <p>想在开会前吃顿好午饭？看看谁去过、为什么值得去，再留下自己的短名单。</p>
+    </header>
+    <nav aria-label="筛选餐评">
+      <button data-view="all" aria-pressed="true">全部餐评</button
+      ><button data-view="following" aria-pressed="false">我关注的人</button
+      ><button data-view="saved" aria-pressed="false">我的收藏</button>
+    </nav>
+    <p role="status" aria-live="polite" id="status"></p>
+    <section aria-label="合成餐评">
+      <article data-following="yes">
+        <small>阿禾 · 已关注 · 人均 ¥26</small>
+        <h2>榆巷小馆 / 青花椒拌面</h2>
+        <p>花椒香先到，辣味很轻。十二点过后排队十分钟，赶时间可以提早去。</p>
+        <button aria-pressed="false" aria-label="收藏青花椒拌面">收藏</button>
+      </article>
+      <article data-following="no">
+        <small>小遥 · 未关注 · 人均 ¥32</small>
+        <h2>白石厨房 / 南瓜浓汤</h2>
+        <p>浓汤偏甜，配的黑麦面包很扎实。靠窗的双人座适合慢慢吃。</p>
+        <button aria-pressed="false" aria-label="收藏南瓜浓汤">收藏</button>
+      </article>
+      <article data-following="yes">
+        <small>初九 · 已关注 · 人均 ¥18</small>
+        <h2>山茶蒸铺 / 香菇烧卖</h2>
+        <p>蒸笼现出，米饭偏软。六个一份，附近散步后也能当点心。</p>
+        <button aria-pressed="false" aria-label="收藏香菇烧卖">收藏</button>
+      </article>
+    </section>
+    <footer>
+      <small
+        >这是离线交互样例，人物和店铺均为虚构。收藏只保留在当前页面，刷新即重置；不读取账号，也不展示真实社区内容。</small
+      >
+    </footer>
+  </main>
+  <script>
+    const filters = [...document.querySelectorAll("nav button")];
+    const cards = [...document.querySelectorAll("article")];
+    let view = "all";
+    function render() {
+      let count = 0;
+      for (const button of filters)
+        button.setAttribute("aria-pressed", String(button.dataset.view === view));
+      for (const card of cards) {
+        card.hidden =
+          view === "following"
+            ? card.dataset.following !== "yes"
+            : view === "saved" &&
+              card.querySelector("button").getAttribute("aria-pressed") !== "true";
+        if (!card.hidden) count++;
+      }
+      document.getElementById("status").textContent = count
+        ? "显示 " + count + " 条餐评"
+        : "还没有收藏。回到全部餐评，选一道想吃的菜。";
+    }
+    for (const button of filters)
+      button.onclick = () => {
+        view = button.dataset.view;
+        render();
+      };
+    for (const card of cards) {
+      const button = card.querySelector("button");
+      button.onclick = () => {
+        const saved = button.getAttribute("aria-pressed") !== "true";
+        button.setAttribute("aria-pressed", String(saved));
+        button.textContent = saved ? "已收藏" : "收藏";
+        render();
+      };
+    }
+    render();
+  </script>
+</html>
