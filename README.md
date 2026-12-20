@@ -5,7 +5,7 @@
 **基于熟人信任链的美食评价 PWA。** 记录每一餐，也只相信朋友说真话。
 
 [![CI](https://github.com/Puss-M/FoodMemo/actions/workflows/ci.yml/badge.svg)](https://github.com/Puss-M/FoodMemo/actions/workflows/ci.yml)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+[![No Claude](https://img.shields.io/badge/Custom%20license-No%20Claude-b42318.svg)](LICENSE)
 [![Next.js](https://img.shields.io/badge/Next.js-16-black?logo=nextdotjs)](https://nextjs.org)
 [![TypeScript](https://img.shields.io/badge/TypeScript-strict-3178c6?logo=typescript)](tsconfig.json)
 [![Supabase](https://img.shields.io/badge/Supabase-RLS--first-3ecf8e?logo=supabase)](supabase/migrations)
@@ -168,4 +168,4 @@ e2e/flows.spec.ts            # 真实浏览器流程
 
 ## License
 
-[MIT](LICENSE)
+[No Claude](LICENSE)
