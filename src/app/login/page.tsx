@@ -3,7 +3,16 @@
 import { useState, useTransition, Suspense } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
-import { Loader2, Lock, Mail, KeyRound, AlertCircle, User } from "lucide-react";
+import {
+  Loader2,
+  Lock,
+  Mail,
+  KeyRound,
+  AlertCircle,
+  User,
+  UtensilsCrossed,
+  ArrowRight,
+} from "lucide-react";
 import { toast } from "sonner";
 import { getSupabaseBrowserClient } from "@/lib/supabase/client";
 import { register } from "@/app/actions";
@@ -120,12 +129,15 @@ function LoginForm() {
   }
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-zinc-50 p-4">
-      <div className="w-full max-w-md rounded-2xl border border-zinc-100 bg-white p-8 shadow-sm">
-        <div className="mb-8 text-center">
+    <div className="flex min-h-screen items-center justify-center bg-[#fbf7f1] p-4">
+      <div className="w-full max-w-md rounded-[28px] border border-orange-100/80 bg-white p-7 shadow-[0_28px_60px_-36px_rgba(120,53,15,0.4)]">
+        <div className="mb-7 flex flex-col items-center text-center">
+          <span className="mb-4 grid h-12 w-12 place-items-center rounded-2xl bg-orange-500 text-white shadow-[0_14px_28px_-14px_rgba(234,88,12,0.85)]">
+            <UtensilsCrossed className="h-5 w-5" aria-hidden="true" />
+          </span>
           <h1 className="text-2xl font-bold tracking-tight text-zinc-900">FoodMemo</h1>
-          <p className="mt-2 text-sm text-zinc-500">
-            {mode === "register" ? "使用邀请码加入内部美食圈" : "欢迎回来"}
+          <p className="mt-1.5 text-sm text-zinc-500">
+            {mode === "register" ? "使用邀请码加入内部美食圈" : "只有真话的美食圈 · 欢迎回来"}
           </p>
         </div>
 
@@ -210,8 +222,21 @@ function LoginForm() {
 
         <div className="mt-4 text-center">
           <Link href="/guidelines" className="text-xs text-orange-600 hover:text-orange-700">
-            📜 查看用户须知 & 社区公约
+            查看用户须知 & 社区公约
           </Link>
+        </div>
+
+        <div className="mt-5 border-t border-orange-50 pt-5">
+          <Link
+            href="/demo"
+            className="flex w-full items-center justify-center gap-2 rounded-xl border border-orange-200 bg-orange-50/60 px-4 py-2.5 text-sm font-medium text-orange-700 transition-colors hover:bg-orange-50"
+          >
+            先逛逛访客演示
+            <ArrowRight className="h-4 w-4" aria-hidden="true" />
+          </Link>
+          <p className="mt-2 text-center text-[11px] text-zinc-400">
+            无需登录 · 示例数据，不会写入服务器
+          </p>
         </div>
       </div>
     </div>

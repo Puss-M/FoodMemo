@@ -10,6 +10,21 @@
 [![TypeScript](https://img.shields.io/badge/TypeScript-strict-3178c6?logo=typescript)](tsconfig.json)
 [![Supabase](https://img.shields.io/badge/Supabase-RLS--first-3ecf8e?logo=supabase)](supabase/migrations)
 
+## 在线体验
+
+- **访客演示**：[food-memo.vercel.app/demo](https://food-memo.vercel.app/demo) —— 不用登录就能走进熟人美食圈。可以点喜欢、收藏、按「轻食 / 请客 / 夜宵」筛选、点开大图；页面只在浏览器内存里变化，不会写入任何数据库。
+- **登录 / 邀请码注册**：[food-memo.vercel.app/login](https://food-memo.vercel.app/login)
+
+<table>
+  <tr>
+    <td align="center"><img src="docs/screenshots/demo.png" width="250" alt="访客演示：熟人美食圈信息流"/><br/><sub>访客演示 · 熟人信息流</sub></td>
+    <td align="center"><img src="docs/screenshots/lightbox.png" width="250" alt="点开大图"/><br/><sub>图片灯箱</sub></td>
+    <td align="center"><img src="docs/screenshots/login.png" width="250" alt="登录页"/><br/><sub>登录 / 邀请码注册</sub></td>
+  </tr>
+</table>
+
+> 演示数据与配图为示例展示（食物照片来自 Unsplash）；真实的邀请制信息流、RLS 与私信仍只在登录后可用。
+
 ---
 
 ## 为什么这个项目值得一看
