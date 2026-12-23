@@ -18,7 +18,7 @@ import type { Database } from "@/types/database";
  *     it silently.
  */
 
-const PUBLIC_PATHS = ["/login", "/guidelines", "/auth", "/~offline"];
+const PUBLIC_PATHS = ["/login", "/guidelines", "/auth", "/~offline", "/demo"];
 
 export async function proxy(request: NextRequest) {
   let response = NextResponse.next({ request });
