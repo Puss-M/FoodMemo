@@ -81,6 +81,6 @@ export const config = {
      * Everything except static assets and image optimisation. Server Actions
      * are POSTs to the page route, so they stay covered by this matcher.
      */
-    "/((?!_next/static|_next/image|favicon.ico|manifest.json|icons/|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico)$).*)",
+    "/((?!_next/static|_next/image|favicon.ico|manifest.json|sw\\.js|workbox-.*\\.js|icons/|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico)$).*)",
   ],
 };
